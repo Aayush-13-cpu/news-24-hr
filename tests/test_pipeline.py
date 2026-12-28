@@ -1,7 +1,11 @@
 import copy
+import json
+
+import pytest
 
 from pipeline.audio import spoken
 from pipeline.build import chunks, when
+from pipeline.clips import fetch_media, from_telegram, from_x
 from pipeline.scrape import cluster
 from pipeline.write import convert, numbers, problems
 
@@ -48,3 +52,27 @@ def test_captions_follow_the_voice():
 
 def test_spoken():
     assert spoken("$1.5 billion or 83.7%") == "1.5 billion dollars or 83.7 percent"
+
+
+TELEGRAM = """<div class="tgme_widget_message js" data-post="gov/1"><div class="tgme_widget_message_text">Fire in Havana</div><video src="https://cdn4.telesco.pe/a.mp4"></video>
+<a class="tgme_widget_message_date"><time datetime="2026-12-28T08:00:00+00:00"></time></a></div>
+<div class="tgme_widget_message js" data-post="gov/2"><a class="tgme_widget_message_forwarded_from">x</a><a class="tgme_widget_message_date"><time datetime="2026-12-28T08:00:00+00:00"></time></a></div>"""
+
+
+def test_telegram_posts_without_forwards():
+    (post,) = from_telegram(TELEGRAM)
+    assert post["url"] == "https://t.me/gov/1" and post["media"] == [{"kind": "video", "url": "https://cdn4.telesco.pe/a.mp4"}]
+
+
+def test_x_posts_take_the_medium_file_and_skip_reposts():
+    def tweet(text): return {"content": {"tweet": {"id_str": "5", "full_text": text, "created_at": "Mon Dec 28 08:00:00 +0000 2026", "user": {"screen_name": "gov"}, "extended_entities": {"media": [
+        {"type": "video", "video_info": {"variants": [{"content_type": "video/mp4", "bitrate": b, "url": f"https://video.twimg.com/{b}.mp4"} for b in (256000, 2176000, 10368000)]}}]}}}}
+    page = '<script id="__NEXT_DATA__" type="application/json">' + json.dumps({"props": {"pageProps": {"timeline": {"entries": [tweet("Fire"), tweet("RT @a: Fire")]}}}}) + "</script>"
+    (post,) = from_x(page)
+    assert post["media"][0]["url"].endswith("/2176000.mp4")
+
+
+def test_media_only_from_the_two_networks(tmp_path):
+    for url in ("https://169.254.169.254/x", "http://video.twimg.com/x", "https://video.twimg.com.evil.org/x"):
+        with pytest.raises(ValueError):
+            fetch_media(url, tmp_path / "x")

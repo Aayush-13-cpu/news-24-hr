@@ -35,7 +35,7 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
     params = {
         "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrnamespace": 6, "gsrlimit": 50,
         "gsrsearch": f"{query} filemime:image/jpeg filew:>1000 haslicense:attribution|unrestricted", "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280}
-    for wait in (1, 4, 10):  # one request a second keeps Wikimedia from answering 429
+    for wait in (1, 5, 15, 40):  # one request a second keeps Wikimedia from answering 429
         time.sleep(wait)
         if (r := http.get("https://commons.wikimedia.org/w/api.php", timeout=30, params=params)).status_code != 429:
             break
@@ -53,12 +53,12 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
     return sorted(out, key=lambda p: -(p["year"] // 6))
 
 
-def photos(queries: list[str], isos: list[str], folder: Path, story: int, used: set[str]) -> list[dict]:
-    """One picture for each query that has a good match, three at most."""
+def photos(queries: list[str], isos: list[str], folder: Path, story: int, used: set[str], most: int = 3) -> list[dict]:
+    """One picture for each query that has a good match, up to `most`."""
     folder.mkdir(parents=True, exist_ok=True)
     out = []
     for q in dict.fromkeys(queries):
-        if len(out) == 3:
+        if len(out) >= most:
             break
         place = next((p for n in (q, *q.split()) if (p := locate(n, isos))), None)
         where = (place["iso"],) if place and place["iso"] in countries() else tuple(isos)

@@ -306,9 +306,10 @@ $('brand').innerHTML = theme.brand.map((l) => `<span>${esc(l)}</span>`).join('')
   $('brand').style.fontSize = Math.min(215, (215 * 900) / g.measureText(widest).width) + 'px';
 }
 const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), 'label', esc(l.text)) }))));
+const frame = (c, age) => `${c.src}/${String(((c.first + Math.floor(age * 30 + 1e-6)) % c.frames) + 1).padStart(4, '0')}.jpg`;
 const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   const html = {
-    photo: () => `<div class="bar"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div><div class="pic"><img src="${esc(c.src)}"></div>`,
+    photo: () => `<div class="bar"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div><div class="pic"><img src="${esc(c.frames ? frame(c, 0) : c.src)}"></div>`,
     headline: () => `<div class="bar"><b>${esc(c.source)}</b><u>${esc(c.date)}</u></div><div class="paper"><p>${c.text.split(' ').map((w) => `<mark>${esc(w)} </mark>`).join('')}</p><small>Headline as published</small></div>`,
     stat: () => `${esc(c.pre)}<strong></strong>${esc(c.post)}`,
     claims: () => c.sides.map((x) => `<div><small>${esc(x.who)}</small>${esc(x.says)}</div>`).join(''),
@@ -324,7 +325,8 @@ const words = (parent, list, t, lift) => {
 $('prog').innerHTML = stories.map(() => '<div><i></i></div>').join('');
 $('bug').textContent = theme.bug ?? '';
 
-function overlay(t) {
+async function overlay(t) {
+  const loading = [];
   const hookOn = 1 - step(t, first.start - 0.45, 0.3), outro = t >= plan.outro.start - 0.5;
   $('hook').style.opacity = $('clock').style.opacity = hookOn;
   if (hookOn) {
@@ -350,7 +352,8 @@ function overlay(t) {
     if (k <= 0) continue;
     const enter = out(step(t, c.start, 0.35)), age = t - c.start;
     c.e.style.opacity = k; c.e.style.transform = `translateY(${(1 - enter) * 34}px) scale(${0.95 + 0.05 * enter})`;
-    if (c.kind === 'photo') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
+    if (c.frames > 1) { const i = c.e.querySelector('img'), src = frame(c, age); if (i.getAttribute('src') !== src) { i.src = src; loading.push(i.decode()); } }
+    else if (c.kind === 'photo') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
     if (c.kind === 'stat') { const v = c.value * out(step(t, c.start + 0.05, 0.8)); c.e.querySelector('strong').textContent = (c.prefix ?? '') + v.toLocaleString('en-US', { minimumFractionDigits: c.decimals ?? 0, maximumFractionDigits: c.decimals ?? 0 }) + (c.suffix ?? ''); }
     if (c.kind === 'headline') { const m = [...c.e.querySelectorAll('mark')], done = step(t, c.start + 0.4, 1.6) * m.length * 0.75; m.forEach((x, i) => x.style.setProperty('--w', clamp(done - i) * 100 + '%')); }
   }
@@ -364,6 +367,7 @@ function overlay(t) {
   $('hand').style.transform = `translate(${lerp(90, -10, inOut(step(t, o, 1)))}px,${lerp(110, 10, inOut(step(t, o, 1)))}px) scale(${press})`;
   const br = out(step(t, o + 0.35, 0.6));
   $('brand').style.opacity = br; $('brand').style.transform = `translateY(${(1 - br) * 330}px)`;
+  await Promise.all(loading);
 }
 
 // ---------- one frame ----------
@@ -400,7 +404,7 @@ window.seek = async (t) => {
     if (t > f.at && h - tail > 0.01 && o > 0) { spark.visible = true; spark.position.copy(f.trail.points[Math.round(h * (f.trail.points.length - 1))]); }
   }
   hookTrail.set(0, t < first.start ? step(t, 0.25, openAt - 0.6) : 0, 1 - step(t, openAt, 0.35));
-  overlay(t);
+  await overlay(t);
   renderer.render(scene, camera);
 };
 await Promise.all([...document.fonts].map((f) => f.load()));

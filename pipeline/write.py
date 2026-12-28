@@ -13,6 +13,7 @@ from pathlib import Path
 
 import requests
 
+from .clips import posts
 from .common import CACHE, ROOT, WORK, countries, fetch, locate, plain
 
 RUNTIME = ("https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz", "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b")
@@ -186,6 +187,27 @@ def write(group: dict) -> dict | None:
     return None
 
 
+PICK = """A news video shows this story:
+{story}
+
+These are recent posts from official accounts. Each has a video or a photo:
+{posts}
+
+Pick the posts whose picture very likely shows this same event, its place or the people in it. The posts can be in any language.
+A post about another event in the same country does not fit. An empty list is a good answer. At most 3, the best first.
+title: 1 to 4 English words that say what the picture shows, without claiming more than the post says."""
+
+
+def pick(story: dict, found: list[dict]) -> list[dict]:
+    near = [p for p in found if not p["countries"] or set(p["countries"]) & set(story["countries"])][:25]
+    if not near:
+        return []
+    listed = "\n".join(f"{i}. [{p['name']}, {p['media'][0]['kind']}, {p['time'][:16]}] <source>{p['text'][:280]}</source>" for i, p in enumerate(near))
+    told = story["headline"] + "\n" + " ".join(b["text"] for b in story["beats"])
+    picks = ask(PICK.format(story=told, posts=listed), obj(picks={"type": "array", "maxItems": 3, "items": obj(post={"type": "integer", "minimum": 0, "maximum": len(near) - 1}, title=text(32))}), 200)["picks"]
+    return [near[k["post"]] | {"title": k["title"]} for k in {k["post"]: k for k in picks}.values()]
+
+
 def choose(groups: list[dict]) -> list[int]:
     """The order of the stories: the model's pick first, then the rest by rank as a reserve."""
     listed = "\n".join(f"{i}. [{g['newsrooms']} newsrooms] " + " / ".join(x["title"] for x in g["items"][:2]) for i, g in enumerate(groups))
@@ -197,6 +219,8 @@ def choose(groups: list[dict]) -> list[int]:
 
 def main() -> None:
     groups = json.loads((WORK / "news.json").read_text())
+    found = posts()
+    print(len(found), "posts with a video or photo")
     server = start()
     stories, shown = [], set()
     try:
@@ -209,6 +233,8 @@ def main() -> None:
                 print("  the same country again, left out")
             else:
                 shown.add(story["countries"][0])
+                story["clips"] = pick(story, found)
+                print("  clips:", [(c["title"], c["url"]) for c in story["clips"]])
                 stories.append(story)
             if len(stories) == WANTED:
                 break

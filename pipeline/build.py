@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import audio
+from .clips import clips
 from .common import CACHE, CHANNEL, WORK, capital, countries, fetch, locate, plain
 from .media import photos
 
@@ -103,13 +104,15 @@ def build(script: dict, theme: str) -> dict:
         begin, beats = clock, []
         if n:
             sounds += [(begin - 0.85, "whoosh"), (begin + 0.2, "thump")]
-        pictures = photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"])
+        footage = clips(s.get("clips", []), WORK / "clips", n)
+        pictures = footage + photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"], 3 - len(footage))
         credits += [f"{p['title']}: {p['full_credit']} {p['page']}" for p in pictures]
         for i, b in enumerate(s["beats"]):
             red = [*b.get("red", []), *(w for iso in isos for w in [countries()[iso]["name"]])]
             beats.append(b | say(b["text"], red))
             captions += chunks(beats[-1]["words"], beats[-1]["end"])
             clock += STORY_PAUSE if i == len(s["beats"]) - 1 else PAUSE
+        played: dict[str, int] = {}
         end, seen, out = beats[-1]["end"] + 0.05, {}, []
         for i, b in enumerate(beats):
             start, stop = b["start"], beats[i + 1]["start"] if i + 1 < len(beats) else end
@@ -155,7 +158,11 @@ def build(script: dict, theme: str) -> dict:
                 cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
             if free and pictures:
                 pic = pictures[i % len(pictures)]
-                cards.append({"kind": "photo", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]})
+                card = {"kind": "photo", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]}
+                if pic.get("frames"):  # a clip that comes back goes on where it stopped
+                    card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
+                    played[pic["src"]] = card["first"] + round((free[1] - free[0]) * 30)
+                cards.append(card)
                 sounds.append((free[0], "pop"))
             if b.get("headline") and len(s["headline"]) <= 95 and not (cards and cards[0]["kind"] in ("stat", "claims")):
                 cards.append({"kind": "headline", "source": s["source"], "date": script["date"], "text": s["headline"], "above": bool(pictures), "start": start + 0.45, "end": stop - 0.05})
