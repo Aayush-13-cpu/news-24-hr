@@ -149,7 +149,7 @@ def build(script: dict, theme: str) -> dict:
                 if p["type"] == "strike":
                     sounds.append((item["at"] + 0.75, "boom"))
                 props.append(item)
-            cards, free = [], [start + (0.02 if i else 0.3), stop + (0.12 if i + 1 < len(beats) else -0.05)]
+            cards, free = [], [start + (0.02 if i else 0.3), stop - 0.05]
             if st := b.get("stat"):
                 at = max(start + 0.2, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.3) - 0.15)
                 until = stop - 0.05 if stop - at < 3.6 else at + 2.5
@@ -160,6 +160,8 @@ def build(script: dict, theme: str) -> dict:
                 cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
             if free and pictures:
                 pic = pictures[i % len(pictures)]
+                if free[1] > stop - 0.1 and i + 1 < len(beats) and not (beats[i + 1].get("stat") or beats[i + 1].get("claims")):
+                    free[1] = stop + 0.5  # stays until the next picture covers it
                 card = {"kind": "photo", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]}
                 if pic.get("frames"):  # a clip that comes back goes on where it stopped
                     card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
