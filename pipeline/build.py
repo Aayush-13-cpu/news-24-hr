@@ -7,6 +7,7 @@ import json
 import math
 import re
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -17,7 +18,6 @@ from .common import CACHE, CHANNEL, WORK, capital, countries, fetch, locate, pla
 from .media import photos
 
 EARTH = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x21600x10800.jpg"
-SPAN = {"city": 9, "region": 18, "country": 0, "wide": 50}
 PAUSE, STORY_PAUSE = 0.34, 0.9
 INTRO = 1.9
 SOUNDS = {"explosion": "boom", "missile": "launch", "strike": "launch", "rocket": "launch", "drone": "launch", "jet": "whoosh", "ring": "ping", "quake": "boom"}
@@ -32,18 +32,46 @@ def angle(a: tuple, b: tuple) -> float:
     return math.degrees(math.acos(max(-1, min(1, math.sin(la) * math.sin(lb) + math.cos(la) * math.cos(lb) * math.cos(d)))))
 
 
+@lru_cache
+def parts(iso: str) -> tuple[int, ...]:
+    """Which polygons are "the whole country": the mainland, its islands and Alaska, but not French Guiana."""
+    polys, main = [p[0] for p in countries()[iso]["polys"]], mainland(iso)
+    def middle(r): return ((max(y for _, y in r) + min(y for _, y in r)) / 2, (max(x for x, _ in r) + min(x for x, _ in r)) / 2)
+    def radius(r): return max(angle(middle(r), (y, x)) for x, y in r)
+    def area(r): return (max(x for x, _ in r) - min(x for x, _ in r)) * (max(y for _, y in r) - min(y for _, y in r))
+    big = {i: (middle(r), radius(r)) for i, r in enumerate(polys) if area(r) > 0.004 * area(main)}
+    taken, reach = {polys.index(main)}, 1.6 * radius(main)
+    while more := {i for i, (m, size) in big.items() if i not in taken and any(angle(m, big[k][0]) - size - (big[k][1] if k != polys.index(main) else 0) < reach for k in taken)}:
+        taken |= more
+    return tuple(sorted(taken))
+
+
+def outline(isos: list[str]) -> list[tuple]:
+    return [(y, x) for iso in isos for i in parts(iso) for x, y in countries()[iso]["polys"][i][0]]
+
+
+def frame(isos: list[str]) -> dict:
+    """The camera that shows these countries completely in the free area between the captions and the card."""
+    points = outline(isos)
+    lon0 = countries()[isos[0]]["lon"]
+    lons = [(x - lon0 + 180) % 360 - 180 for _, x in points]
+    lat, lon = (min(y for y, _ in points) + max(y for y, _ in points)) / 2, lon0 + (min(lons) + max(lons)) / 2
+    for _ in range(4):  # centre what is seen, not the numbers of the box
+        east, north = zip(*(seen(lat, lon, y, x) for y, x in points))
+        lat, lon = lat + (max(north) + min(north)) / 2, lon + (max(east) + min(east)) / 2 / max(0.3, math.cos(math.radians(lat)))
+    span = max((max(east) - min(east)) * 1.22, (max(north) - min(north)) * 1.95)
+    return {"lat": lat, "lon": (lon + 180) % 360 - 180, "span": round(min(100, max(7, span)), 2)}
+
+
+def seen(lat: float, lon: float, y: float, x: float) -> tuple[float, float]:
+    """Degrees to the right and up on the picture, for a camera above lat, lon."""
+    a, b, d = math.radians(lat), math.radians(y), math.radians(x - lon)
+    return math.degrees(math.cos(b) * math.sin(d)), math.degrees(math.cos(a) * math.sin(b) - math.sin(a) * math.cos(b) * math.cos(d))
+
+
 def country(iso: str, at: float) -> dict:
     c = countries()[iso]
-    return {"iso": iso, "lat": c["lat"], "lon": c["lon"], "at": at, "radius": min(75, max(angle((c["lat"], c["lon"]), (y, x)) for x, y in mainland(iso)))}
-
-
-def span_of(place: dict, zoom: str) -> float:
-    if SPAN[zoom] or not place["country"]:
-        return SPAN[zoom] or 18
-    ring = mainland(place["iso"])
-    wide = (max(x for x, _ in ring) - min(x for x, _ in ring)) * math.cos(math.radians(place["lat"]))
-    tall = max(y for _, y in ring) - min(y for _, y in ring)
-    return min(48, max(7, 1.5 * wide, 1.7 * tall))
+    return {"iso": iso, "lat": c["lat"], "lon": c["lon"], "at": at, "radius": min(80, max(angle((c["lat"], c["lon"]), p) for p in outline([iso])))}
 
 
 def when(word: str | None, words: list[dict], default: float) -> float:
@@ -114,25 +142,31 @@ def build(script: dict, theme: str) -> dict:
             beats.append(b | say(b["text"], red))
             captions += chunks(beats[-1]["words"], beats[-1]["end"])
             clock += STORY_PAUSE if i == len(s["beats"]) - 1 else PAUSE
+        if not pictures:  # never a card with only words
+            pictures = [{"title": countries()[isos[0]]["name"], "credit": "", "src": f"/work/flags/{isos[0]}.png"}]
         played: dict[str, int] = {}
-        end, seen, out = beats[-1]["end"] + 0.05, {}, []
+        told = two = False
+        end, shown, out = beats[-1]["end"] + 0.05, {}, []
         for i, b in enumerate(beats):
             start, stop = b["start"], beats[i + 1]["start"] if i + 1 < len(beats) else end
             place = locate(b["focus"], isos) or locate(isos[0])
-            cam = {"lat": place["lat"], "lon": place["lon"], "span": b.get("span") or span_of(place, b.get("zoom", "country"))}
+            here = place["iso"] if place["iso"] in isos else isos[0]
+            pair = [here, *(x for x in isos if x != here)][:2]
+            # A second flag only with that whole country in the picture, and then it stays.
+            two = two or len(pair) == 2 and frame(pair)["span"] <= 75 and bool(b.get("claims") or b.get("zoom") == "wide" or any(plain(countries()[pair[1]]["name"]).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"]))
+            cam = frame(pair if two else [here])
+            cam["span"] *= 1 if i % 2 else 1.07  # a slow push from beat to beat
             labels = []
-            for iso in isos if not b.get("claims") else [place["iso"]]:  # the two claims cover other labels
+            for iso in isos:
                 name = countries()[iso]["name"]
-                said = any(plain(name).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"])
-                if iso not in seen and (said or iso == place["iso"] or iso == isos[0] or i == len(beats) - 1):
-                    seen[iso] = max(start - 0.15, when(name, b["words"], start) - 0.2) if i or iso != isos[0] else start - 0.25
-                    c = countries()[iso]
-                    if angle((c["lat"], c["lon"]), (cam["lat"], cam["lon"])) < cam["span"] * 0.42 or place["country"]:
-                        labels.append({"text": name.upper(), "lat": c["lat"], "lon": c["lon"], "at": seen[iso] + 0.2,
-                                       "dy": 170 if b.get("claims") else -125 if b.get("props") else 0})
+                if iso not in shown and (iso == here or two and iso in pair):
+                    shown[iso] = max(start - 0.15, when(name, b["words"], start) - 0.2) if i or iso != isos[0] else start - 0.25
+                area = outline([iso])
+                if iso == here or two and iso in pair:  # above the middle of the country
+                    middle = frame([iso])
+                    labels.append({"text": name.upper(), "lat": max(y for y, _ in area), "lon": middle["lon"], "at": max(start, shown[iso] + 0.2), "dy": -40, "min": 505 if b.get("claims") else 385})
             if not place["country"]:
-                labels = [x for x in labels if angle((x["lat"], x["lon"]), (cam["lat"], cam["lon"])) > cam["span"] * 0.14]
-                labels.append({"text": place["name"].upper(), "lat": place["lat"], "lon": place["lon"], "at": when(b["focus"], b["words"], start + 0.5), "dy": 105})
+                labels.append({"text": place["name"].upper(), "city": True, "lat": place["lat"], "lon": place["lon"], "at": max(start, when(b["focus"], b["words"], start + 0.5)), "dy": 0, "min": 0})
             props = []
             for p in b.get("props", []):
                 spot = locate(p.get("place") or b["focus"], isos) or place
@@ -158,29 +192,30 @@ def build(script: dict, theme: str) -> dict:
                 free = [until, stop - 0.05] if stop - until > 1.3 else [free[0], at] if at - free[0] > 1.3 else None
             if b.get("claims"):
                 cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
-            if free and pictures:
+            if free:
                 pic = pictures[i % len(pictures)]
                 if free[1] > stop - 0.1 and i + 1 < len(beats) and not (beats[i + 1].get("stat") or beats[i + 1].get("claims")):
                     free[1] = stop + 0.5  # stays until the next picture covers it
-                card = {"kind": "photo", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]}
+                card = {"kind": "news", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]}
                 if pic.get("frames"):  # a clip that comes back goes on where it stopped
                     card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
                     played[pic["src"]] = card["first"] + round((free[1] - free[0]) * 30)
+                if not told and len(s["headline"]) <= 95 and not b.get("claims"):
+                    told = True
+                    card |= {"headline": s["headline"], "source": s["source"], "date": script["date"]}
                 cards.append(card)
                 sounds.append((free[0], "pop"))
-            if b.get("headline") and len(s["headline"]) <= 95 and not (cards and cards[0]["kind"] in ("stat", "claims")):
-                cards.append({"kind": "headline", "source": s["source"], "date": script["date"], "text": s["headline"], "above": bool(pictures), "start": start + 0.45, "end": stop - 0.05})
             out.append({"start": start, "end": stop, "cam": cam, "labels": labels, "props": props, "cards": cards})
         for iso in isos:
-            seen.setdefault(iso, begin)
+            shown.setdefault(iso, None)
         cam = out[0]["cam"]
         mid = (cam["lat"], cam["lon"])
-        half = min(34, max(21, *(b["cam"]["span"] * 1.25 + angle(mid, (b["cam"]["lat"], b["cam"]["lon"])) for b in out)))
-        wide = min(60, half / math.cos(math.radians(min(70, abs(mid[0])))))
+        half = min(66, max(21, *(b["cam"]["span"] * 1.0 + angle(mid, (b["cam"]["lat"], b["cam"]["lon"])) for b in out)))
+        wide = min(120, half / math.cos(math.radians(min(70, abs(mid[0])))))
         south, north = max(-89.9, mid[0] - half * 1.1), min(89.9, mid[0] + half * 1.1)
         box = [round(v, 3) for v in (mid[1] - wide, south, mid[1] + wide, north)]
         crop(box, WORK / f"patch{n}.jpg")
-        stories.append({"start": begin, "end": end, "countries": [country(iso, seen[iso]) for iso in isos], "patch": {"src": f"/work/patch{n}.jpg", "box": box}, "beats": out})
+        stories.append({"start": begin, "end": end, "countries": [country(iso, shown[iso]) for iso in isos if shown[iso] is not None], "patch": {"src": f"/work/patch{n}.jpg", "box": box}, "beats": out})
     outro = say(CHANNEL["outro"])
     sounds += [(outro["start"] - 0.5, "whoosh"), (outro["end"] + 0.1, "pop")]
     seconds = round(clock + 1.3, 2)
@@ -191,7 +226,8 @@ def build(script: dict, theme: str) -> dict:
     if not earth.exists():
         crop([-180, -90, 180, 90], earth, 8192)
     audio.mix(voice, sounds, seconds, WORK / "audio.wav")
-    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories}
+    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories,
+            "parts": {c["iso"]: parts(c["iso"]) for x in stories for c in x["countries"]}}
     (WORK / "plan.json").write_text(json.dumps(plan))
     sources = [f"- {s['headline']} ({s['source']}) {s['url']}" for s in script["stories"]]
     (WORK / "description.md").write_text("\n".join([f"{CHANNEL['name']}, {script['date']}", "", "Sources:", *sources, "", "Pictures:", *(f"- {c}" for c in credits), "",

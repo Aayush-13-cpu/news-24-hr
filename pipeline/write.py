@@ -13,7 +13,7 @@ from pathlib import Path
 
 import requests
 
-from .clips import posts
+from .clips import posts, search
 from .common import CACHE, ROOT, WORK, countries, fetch, locate, plain
 
 RUNTIME = ("https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz", "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b")
@@ -85,7 +85,8 @@ STORY = obj(
     beats={"type": "array", "minItems": 2, "maxItems": 3, "items": obj(
         text=text(170), place=text(40), zoom={"enum": ["city", "region", "country", "wide"]}, emphasis={"type": "array", "items": text(20), "maxItems": 2},
         animation={"enum": list(PROPS)}, animation_word=text(20), animation_from=text(40), number=text(14), number_before=text(24), number_after=text(44))},
-    photos={"type": "array", "items": text(40), "minItems": 2, "maxItems": 3})
+    photos={"type": "array", "items": text(40), "minItems": 2, "maxItems": 3},
+    search={"type": "array", "items": text(30), "minItems": 2, "maxItems": 3})
 
 WRITE = """Write one story of a fast 90-second world news video. A narrator speaks it over a satellite map.
 
@@ -109,6 +110,7 @@ Fields:
 - number: the one important number of the sentence as digits, such as "1,750" or "83.7%". "" if there is none. At most one beat has a number.
 - number_before and number_after: short words around it on screen, such as "more than" and "drones in one week".
 - photos: 2 or 3 things to search in a photo archive, each 1 to 3 words: a place, building or person in the story, such as "Havana harbor".
+- search: 2 or 3 searches that find social media videos of this incident, each 2 words that people there would use, such as "Havana explosions".
 {feedback}"""
 
 
@@ -178,7 +180,7 @@ def convert(story: dict, lead: dict) -> dict:
     quiet = [b for b in beats if "stat" not in b]
     if quiet:
         quiet[min(1, len(quiet) - 1)]["headline"] = True
-    return {"headline": lead["title"], "source": lead["source"], "url": lead["url"], "countries": isos[:3], "photos": story["photos"], "beats": beats}
+    return {"headline": lead["title"], "source": lead["source"], "url": lead["url"], "countries": isos[:3], "photos": story["photos"], "search": story.get("search", []), "beats": beats}
 
 
 def write(group: dict) -> dict | None:
@@ -207,16 +209,16 @@ def write(group: dict) -> dict | None:
 PICK = """A news video shows this story:
 {story}
 
-These are recent posts from official accounts. Each has a video or a photo:
+These are recent social media posts. Each has a video or a photo:
 {posts}
 
 Pick the posts whose picture very likely shows this same event, its place or the people in it. The posts can be in any language.
-A post about another event in the same country does not fit. Leave out text cards, greetings and studio interviews. An empty list is a good answer. At most 3, the best first.
+A post about another event in the same country does not fit. Leave out text cards, greetings, studio talk, jokes, opinion and anything that shows dead or wounded people. Footage from the scene is best. An empty list is a good answer. At most 3, the best first.
 title: 1 to 4 English words that say what the picture shows, without claiming more than the post says."""
 
 
 def pick(story: dict, found: list[dict]) -> list[dict]:
-    near = [p for p in found if not p["countries"] or set(p["countries"]) & set(story["countries"])][:25]
+    near = [*search(story["search"])[:25], *sorted(found, key=lambda p: not set(p["countries"]) & set(story["countries"]))][:45]  # Moscow also posts about Cuba
     if not near:
         return []
     listed = "\n".join(f"{i}. [{p['name']}, {p['media'][0]['kind']}, {p['time'][:16]}] <source>{p['text'][:280]}</source>" for i, p in enumerate(near))

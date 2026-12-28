@@ -17,7 +17,7 @@ import requests
 
 from .common import ROOT, http
 
-HOURS, SECONDS, FPS = 48, 8, 30
+HOURS, SECONDS, FPS = 48, 10, 30
 MAX_BYTES = 80_000_000
 HOSTS = re.compile(r"(^|\.)(twimg\.com|telesco\.pe|telegram-cdn\.org|cdn-telegram\.org|bsky\.app)$")
 SITES = {"x": "X", "telegram": "Telegram", "bluesky": "Bluesky"}
@@ -57,19 +57,36 @@ def from_telegram(page: str) -> list[dict]:
     return out
 
 
+def bluesky_post(p: dict) -> dict:
+    e = p.get("embed", {})
+    e = e.get("media", e)
+    media = [{"kind": "photo", "url": i["fullsize"]} for i in e.get("images", [])]
+    if "playlist" in e:
+        media.append({"kind": "video", "url": e["playlist"]})
+    return {"url": f"https://bsky.app/profile/{p['author']['handle']}/post/{p['uri'].split('/')[-1]}", "time": p["indexedAt"].replace("Z", "+00:00"), "text": p["record"].get("text", ""), "media": media}
+
+
 def from_bluesky(page: str) -> list[dict]:
-    out = []
-    for item in json.loads(page)["feed"]:
-        p = item["post"]
-        if "reason" in item:
+    return [bluesky_post(item["post"]) for item in json.loads(page)["feed"] if "reason" not in item]
+
+
+def search(queries: list[str]) -> list[dict]:
+    """Posts about one incident by anybody: videos, and photos from verified accounts. Verified accounts come first."""
+    since = (datetime.now(UTC) - timedelta(hours=HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = {}
+    for q in queries:
+        try:
+            r = http.get("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts", params={"q": q, "limit": 60, "sort": "top", "since": since}, timeout=45)
+            r.raise_for_status()
+            found = r.json()["posts"]
+        except (requests.RequestException, KeyError, ValueError) as e:
+            print(f"search {q!r}: {type(e).__name__} {str(e)[:80]}")
             continue
-        e = p.get("embed", {})
-        e = e.get("media", e)
-        media = [{"kind": "photo", "url": i["fullsize"]} for i in e.get("images", [])]
-        if "playlist" in e:
-            media.append({"kind": "video", "url": e["playlist"]})
-        out.append({"url": f"https://bsky.app/profile/{p['author']['handle']}/post/{p['uri'].split('/')[-1]}", "time": p["indexedAt"].replace("Z", "+00:00"), "text": p["record"].get("text", ""), "media": media})
-    return out
+        for p in found:
+            post, sure = bluesky_post(p), (p["author"].get("verification") or {}).get("verifiedStatus") == "valid"
+            if any(m["kind"] == "video" or sure for m in post["media"]):
+                out[post["url"]] = post | {"text": re.sub(r"\s+", " ", post["text"]).strip(), "name": "@" + p["author"]["handle"].removesuffix(".bsky.social"), "site": "bluesky", "countries": [], "sure": sure}
+    return sorted(out.values(), key=lambda p: (not p["sure"], p["media"][0]["kind"] != "video"))
 
 
 def posts() -> list[dict]:
@@ -133,7 +150,7 @@ def cut(source: Path, folder: Path, still: bool) -> int:
     wide = f"[0:v]{'' if still else f'fps={FPS},'}scale=972:544:force_original_aspect_ratio=increase,crop=972:544,format=yuvj420p[v]"
     w, h = map(int, subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source)], check=True, capture_output=True, text=True).stdout.strip().split("x")[:2])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-filter_complex", wide if w > 1.25 * h else look, "-map", "[v]",
-                    "-frames:v", "1" if still else str(SECONDS * FPS), "-q:v", "3", str(folder / "%04d.jpg")], check=True, timeout=180)
+                    "-frames:v", "1" if still else str(SECONDS * FPS), "-q:v", "4", str(folder / "%04d.jpg")], check=True, timeout=180)
     return len(list(folder.glob("*.jpg")))
 
 

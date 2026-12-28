@@ -1,0 +1,38 @@
+name: Clip check
+on: { push: { branches: [clip-check-2] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python -r requirements.txt
+      - run: |
+          mkdir -p out && cat > /tmp/check.py <<'P'
+          import json, pathlib, subprocess
+          from concurrent.futures import ThreadPoolExecutor
+          from pipeline.clips import bluesky_post, clips, http, search
+          O = pathlib.Path("out"); found = []
+          uris = json.load(open("candidates.json"))
+          for p in http.get("https://api.bsky.app/xrpc/app.bsky.feed.getPosts", params={"uris": uris}, timeout=40).json()["posts"]:
+              found.append(bluesky_post(p) | {"name": "@" + p["author"]["handle"].removesuffix(".bsky.social"), "site": "bluesky", "countries": []})
+          for q in (["Havana strike", "Havana explosions"], ["Serbia election", "Saicic victory"], ["Beirut strike", "Bekaa strike"], ["Hasina border", "Benapole"], ["Yaounde stadium", "Tiakola stampede"], ["Ebola Congo", "Ebola Kinshasa"], ["Taiwan Trump", "Taiwan strait"]):
+              r = search(q); print(q, len(r)); found += [p for p in r if p["media"][0]["kind"] == "video"][:5]
+          found = list({p["url"]: p for p in found}.values())
+          def f(a):
+              i, p = a
+              r = clips([p | {"title": "t"}], O / "c", i)
+              if r: subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "30", "-i", str(O / "c" / f"{i}_0" / "%04d.jpg"), "-vf", "select='not(mod(n,70))',scale=300:-1,tile=5x1,pad=1500:168", "-frames:v", "1", f"out/{i:02d}.jpg"])
+              return i, p["url"], r and r[0]["frames"], p["text"][:200]
+          with ThreadPoolExecutor(6) as t:
+              for r in t.map(f, enumerate(found)): print(*r, flush=True)
+          (O / "found.json").write_text(json.dumps(found, ensure_ascii=False))
+          P
+          PYTHONPATH=. .venv/bin/python /tmp/check.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: clipcheck, path: "out/*.*", retention-days: 1 }

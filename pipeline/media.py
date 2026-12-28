@@ -49,11 +49,14 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
     params = {
         "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrnamespace": 6, "gsrlimit": 50,
         "gsrsearch": f"{query} filemime:image/jpeg filew:>1000 haslicense:attribution|unrestricted", "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280}
-    for wait in (1, 5, 15, 40):  # one request a second keeps Wikimedia from answering 429
+    for wait in (1, 4, 10, 20, 40):  # one request a second keeps Wikimedia from answering 429
         time.sleep(wait)
-        if (r := http.get("https://commons.wikimedia.org/w/api.php", timeout=30, params=params)).status_code != 429:
+        r = http.get("https://commons.wikimedia.org/w/api.php", timeout=30, params=params)
+        if r.status_code != 429 and "error" not in r.json():  # "search is too busy" comes with status 200
             break
     r.raise_for_status()
+    if "error" in r.json():
+        raise requests.RequestException(r.json()["error"].get("code"))
     just_place = locate(query, isos) or all(locate(w, isos) for w in query.split())
     out = []
     for page in sorted(r.json().get("query", {}).get("pages", []), key=lambda p: p["index"]):

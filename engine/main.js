@@ -1,8 +1,5 @@
 // Draws any moment of work/plan.json. window.seek(t) is a pure function of t, so chunks can render on different machines.
 import * as THREE from 'three';
-import { Line2 } from 'three/addons/lines/Line2.js';
-import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { makeProp } from './props.js';
 
 const W = 1080, H = 1920, RAD = Math.PI / 180, IDS = 16;
@@ -10,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, k) => a + (b - a) * k;
 const step = (t, a, d) => clamp((t - a) / d);
-const inOut = (k) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2);
+const inOut = (k) => k ** 3 * (k * (6 * k - 15) + 10); // starts and stops without a jerk
 const out = (k) => 1 - (1 - k) ** 3;
 const back = (k) => 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2;
 const shown = (t, a, b, d = 0.22) => step(t, a, d) * (1 - step(t, b - d, d));
@@ -52,13 +49,15 @@ function texture(source, { nearest = false, srgb = true } = {}) {
 // ---------- flags cut to country shapes ----------
 const ringBox = (ring) => ring.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [999, 999, -999, -999]);
 const flags = {};
-function shape(iso) {
-  // Mainland plus the islands that touch its box, so Alaska or French Guiana do not stretch the flag.
-  const polys = world[iso].map((p) => ({ p, b: ringBox(p[0]) }));
+function shapes(iso) {
+  // The mainland with the islands around it carries one flag; a far part, such as Alaska, carries its own.
+  const polys = plan.parts[iso].map((i) => world[iso][i]).map((p) => ({ p, b: ringBox(p[0]) }));
   const area = ({ b }) => (b[2] - b[0]) * (b[3] - b[1]);
-  const main = polys.reduce((a, b) => (area(b) > area(a) ? b : a)).b;
-  const near = polys.filter(({ b }) => b[0] < main[2] + 1 && b[2] > main[0] - 1 && b[1] < main[3] + 1 && b[3] > main[1] - 1);
-  return { polys: near.map((n) => n.p), box: near.map((n) => n.b).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) };
+  const main = polys.reduce((a, b) => (area(b) > area(a) ? b : a)).b, pad = Math.max(1, (main[2] - main[0]) * 0.5);
+  const near = polys.filter(({ b }) => b[0] < main[2] + pad && b[2] > main[0] - pad && b[1] < main[3] + pad && b[3] > main[1] - pad && !(area({ b }) > 0.15 * area({ b: main }) && b[0] > main[2] | b[2] < main[0] - 4));
+  const small = world[iso].filter((p) => { const b = ringBox(p[0]); return !near.some((n) => n.p === p) && b[0] > main[0] - 1 && b[2] < main[2] + 1 && b[1] > main[1] - 1 && b[3] < main[3] + 1; });
+  const join = (l) => l.map((n) => n.b).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+  return [{ polys: [...near.map((n) => n.p), ...small], box: join(near) }, ...polys.filter((n) => !near.includes(n)).map((n) => ({ polys: [n.p], box: n.b }))];
 }
 function trace(g, polys, X, Y) {
   g.beginPath();
@@ -70,8 +69,7 @@ function drawFlags(isos, [w, s, e, n], size, line) {
   const flag = canvas(size, h), id = canvas(size / 4, Math.round(h / 4));
   const g = pen(flag), gi = pen(id);
   gi.scale(0.25, 0.25);
-  isos.forEach((iso, i) => {
-    const { polys, box } = shape(iso);
+  isos.forEach((iso, i) => { for (const { polys, box } of shapes(iso)) {
     for (const shift of [-360, 0, 360]) {
       if (box[0] + shift > e || box[2] + shift < w) continue;
       const X = (x) => ((x + shift - w) / (e - w)) * size, Y = (y) => ((n - y) / (n - s)) * h;
@@ -88,7 +86,7 @@ function drawFlags(isos, [w, s, e, n], size, line) {
       trace(g, polys, X, Y); g.stroke();
       g.restore();
     }
-  });
+  } });
   return { flag: texture(flag), id: texture(id, { nearest: true, srgb: false }) };
 }
 function drawBorders(img, [w, s, e, n], line) {
@@ -112,9 +110,9 @@ const patches = new Map(); // made when first needed and dropped after the story
 async function patch(story) {
   if (patches.has(story)) return patches.get(story);
   for (const [k, p] of patches) { p.detail.dispose(); p.flag.dispose(); p.id.dispose(); patches.delete(k); }
-  const line = clamp(story.beats[0].cam.span / 14, 0.9, 3);
   const img = await image(story.patch.src);
-  const p = { box: story.patch.box, detail: texture(drawBorders(img, story.patch.box, line * 0.8)), ...drawFlags(story.countries.map((c) => c.iso), story.patch.box, img.width, line) };
+  const line = clamp(((story.beats[0].cam.span / 1080) * img.width) / (story.patch.box[2] - story.patch.box[0]) * 3.2, 0.9, 14);
+  const p = { box: story.patch.box, detail: texture(drawBorders(img, story.patch.box, line * 0.45)), ...drawFlags(story.countries.map((c) => c.iso), story.patch.box, img.width, line) };
   patches.set(story, p);
   return p;
 }
@@ -185,29 +183,49 @@ function arc([a, b], lift = 0.1, n = 72) {
   }
   return pts;
 }
+/** A ribbon with soft edges that is drawn in screen pixels: it thins out to the back, glows, and can end in an arrowhead. */
 class Trail {
-  constructor(points, color, width, dashed = false) {
-    this.points = points;
-    this.lines = [[width * 3.6, 0.22], [width, 1]].map(([linewidth, opacity]) => {
-      const m = new LineMaterial({ color, linewidth, transparent: true, opacity, depthWrite: false, vertexColors: false });
-      m.resolution.set(W, H);
-      if (dashed) Object.assign(m, { dashed: true });
-      const l = new Line2(new LineGeometry(), m); l.userData.opacity = opacity; l.visible = false; l.frustumCulled = false; scene.add(l); return l;
-    });
-    this.dashed = dashed;
+  constructor(points, color, width, { dashed = false, head = false } = {}) {
+    Object.assign(this, { points, width, head });
+    const n = this.n = 120, g = new THREE.BufferGeometry(), index = [];
+    for (const [k, size] of [['position', 3], ['at', 3]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array((n * 2 + 4) * size), size));
+    for (let i = 0; i < n - 1; i++) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    if (head) index.push(2 * n, 2 * n + 1, 2 * n + 2, 2 * n, 2 * n + 2, 2 * n + 3);
+    g.setIndex(index);
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { color: { value: new THREE.Color(color) }, opacity: { value: 1 }, dashed: { value: dashed ? 1 : 0 } },
+      vertexShader: 'attribute vec3 at; varying vec3 v; void main(){ v=at; gl_Position=vec4(position,1.); }',
+      fragmentShader: `varying vec3 v; uniform vec3 color; uniform float opacity, dashed;
+        void main(){ // v: how far along, across (-1..1; 9 is the arrowhead), pixels from the start
+          if (v.y > 5.) { gl_FragColor=vec4(mix(color,vec3(1.),.75),opacity); return; }
+          float r=abs(v.y), core=1.-smoothstep(.2,.34,r), halo=exp(-r*r*7.)*(1.-smoothstep(.8,1.,r))*.5;
+          float d=abs(fract(v.z/44.)-.5)*44., on=mix(1.,1.-smoothstep(12.,14.,d),dashed);
+          gl_FragColor=vec4(mix(color,vec3(1.),core*.8),max(core*on,halo*mix(1.,.6,dashed))*opacity*mix(smoothstep(0.,.45,v.x),1.,dashed)); }`,
+    }));
+    this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 5; scene.add(this.mesh);
   }
   /** Show the part from a to b (0..1). */
   set(a, b, opacity = 1) {
-    const n = this.points.length - 1, at = (k) => { const i = Math.min(n - 1, Math.floor(k * n)); return this.points[i].clone().lerp(this.points[i + 1], k * n - i); };
-    const on = b - a > 0.002 && opacity > 0.01;
-    for (const l of this.lines) {
-      l.visible = on;
-      if (!on) continue;
-      const pts = [at(a), ...this.points.slice(Math.floor(a * n) + 1, Math.ceil(b * n)), at(b)];
-      l.geometry.dispose(); l.geometry = new LineGeometry(); l.geometry.setPositions(pts.flatMap((p) => p.toArray()));
-      if (this.dashed) { l.computeLineDistances(); const d = pts[0].distanceTo(pts.at(-1)) / Math.max(4, pts.length / 3); l.material.dashSize = d; l.material.gapSize = d; }
-      l.material.opacity = l.userData.opacity * opacity;
+    this.mesh.visible = b - a > 0.004 && opacity > 0.01;
+    if (!this.mesh.visible) return;
+    const last = this.points.length - 1, n = this.n, { position: P, at: A } = this.mesh.geometry.attributes;
+    const px = Array.from({ length: n }, (_, i) => {
+      const k = lerp(a, b, i / (n - 1)) * last, j = Math.min(last - 1, Math.floor(k)), p = this.points[j].clone().lerp(this.points[j + 1], k - j).project(camera);
+      return [(p.x * W) / 2, (p.y * H) / 2, p.z];
+    });
+    const write = (i, x, y, z, u, v, s) => { P.setXYZ(i, (x * 2) / W, (y * 2) / H, z); A.setXYZ(i, u, v, s); };
+    let length = 0, dir = [0, 1];
+    for (let i = 0; i < n; i++) {
+      const p = px[Math.max(0, i - 1)], q = px[Math.min(n - 1, i + 1)], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (l > 0.01) dir = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+      if (i) length += Math.hypot(px[i][0] - px[i - 1][0], px[i][1] - px[i - 1][1]);
+      const u = i / (n - 1), w = this.width * 2 * (this.mesh.material.uniforms.dashed.value ? 1 : 0.3 + 0.7 * u), [x, y, z] = px[i];
+      write(2 * i, x - dir[1] * w, y + dir[0] * w, z, u, -1, length); write(2 * i + 1, x + dir[1] * w, y - dir[0] * w, z, u, 1, length);
     }
+    const [x, y, z] = px[n - 1], s = this.width * 2.5, [dx, dy] = dir, tip = Math.min(1, length / (s * 3));
+    [[1.5, 0], [-1, 0.95], [-0.45, 0], [-1, -0.95]].forEach(([f, c], i) => write(2 * n + i, x + (dx * f - dy * c) * s * tip, y + (dy * f + dx * c) * s * tip, z, 1, 9, 0));
+    P.needsUpdate = A.needsUpdate = true; this.mesh.material.uniforms.opacity.value = opacity;
   }
 }
 function glow(color, size) {
@@ -218,13 +236,13 @@ function glow(color, size) {
 }
 
 // ---------- camera ----------
-const MAP = { tilt: 30, y: 0.3 };
+const MAP = { tilt: 22, y: 0.335 };
 const dist = (span) => (span * RAD) / 2 / 0.1773;
 const beats = stories.flatMap((s) => s.beats);
 const view = (b) => ({ ...MAP, lat: b.cam.lat, lon: b.cam.lon, dist: dist(b.cam.span) });
 const GLOBE_VIEW = { tilt: 0, y: 0.5, dist: 5.6 };
 const first = stories[0], last = stories.at(-1);
-const FLY = 1.15;
+const FLY = 1.4;
 function mix(a, b, k, hop = 0) {
   // Along the great circle, the same way the light trail flies.
   const A = vec(a.lat, a.lon), B = vec(b.lat, b.lon), ang = A.angleTo(B);
@@ -235,7 +253,7 @@ const flights = []; // from story to story, with the time each one starts
 stories.forEach((s, i) => {
   if (i === 0) return;
   const a = stories[i - 1].beats.at(-1).cam, b = s.beats[0].cam;
-  flights.push({ at: s.start - 0.8, from: [a.lat, a.lon], to: [b.lat, b.lon], story: s });
+  flights.push({ at: s.start - 0.9, from: [a.lat, a.lon], to: [b.lat, b.lon], story: s });
 });
 // The opening turns past the other stories and ends at the first one.
 const others = stories.slice(1).reduce((sum, s) => sum + wrap(s.beats[0].cam.lon - beats[0].cam.lon), 0) / Math.max(1, stories.length - 1);
@@ -252,10 +270,10 @@ function cameraAt(t) {
     if (f) {
       const far = vec(...f.from).angleTo(vec(...f.to));
       v = mix(v, view(b), inOut(step(t, f.at, FLY)), clamp(far * 0.9, 0.35, 1.9) * (t > f.at ? 1 : 0));
-    } else v = mix(v, view(b), inOut(step(t, b.start - 0.25, 1.1)));
+    } else v = mix(v, view(b), inOut(step(t, b.start - 0.3, 1.5)));
   }
   const drift = t - openAt;
-  v.dist *= 1 - 0.014 * Math.sin(drift * 0.55); v.lon += v.dist * 0.5 * Math.sin(drift * 0.35);
+  v.dist *= 1 - 0.008 * Math.sin(drift * 0.55);
   return mix(v, outroView, inOut(step(t, plan.outro.start - 0.5, 1.35)));
 }
 function aim(v) {
@@ -276,7 +294,7 @@ for (const s of stories) for (const b of s.beats) for (const [i, p] of b.props.e
   const end = p.keep ? s.end : b.end, size = (p.size ?? 0.2) * b.cam.span * RAD;
   if (p.type === 'route' || p.type === 'strike') {
     const strike = p.type === 'strike';
-    items.push({ start: p.at, end, trail: new Trail(arc([p.from, p.to], strike ? 0.45 : 0.18), strike ? '#ff4040' : '#ffffff', strike ? 9 : 6, !strike), strike });
+    items.push({ start: p.at, end, trail: new Trail(arc([p.from, p.to], strike ? 0.32 : 0.18), strike ? '#ff3b30' : '#ffffff', strike ? 9 : 7, { dashed: !strike, head: true }), strike });
     if (strike) items.push({ start: p.at + 0.75, end, size: size * 1.25, prop: makeProp('explosion', { seed: i + 1 }), pos: p.to });
   } else items.push({ start: p.at, end, size, dist: dist(b.cam.span), prop: makeProp(p.type, { seed: i * 7 + s.beats.indexOf(b) + 3, count: p.count, heading: -(p.heading ?? 0), color: theme.accent }), pos: p.pos });
 }
@@ -287,11 +305,11 @@ for (const it of items) if (it.prop) {
   o.position.copy(up).multiplyScalar(1.0004); o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(west, up, north));
   o.visible = false; scene.add(o);
 }
-for (const f of flights) f.trail = new Trail(arc([f.from, f.to], 0.16), '#ffffff', 8);
+for (const f of flights) f.trail = new Trail(arc([f.from, f.to], 0.16), '#bfe0ff', 8);
 const spark = glow('#fffc', 0.05);
 const stops = stories.map((s) => [s.beats[0].cam.lat, s.beats[0].cam.lon]);
 const back2front = stops.toReversed();
-const hookTrail = new Trail(back2front.slice(1).flatMap((p, i) => arc([back2front[i], p], 0.12, 36)), '#ffffff', 5);
+const hookTrail = new Trail(back2front.slice(1).flatMap((p, i) => arc([back2front[i], p], 0.12, 36)), '#bfe0ff', 5);
 
 // ---------- overlay ----------
 const el = (parent, cls, html, tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; e.style.position = 'absolute'; parent.append(e); return e; };
@@ -306,22 +324,22 @@ $('brand').innerHTML = theme.brand.map((l) => `<span>${esc(l)}</span>`).join('')
   await document.fonts.load('215px Anton'); g.font = '215px Anton';
   $('brand').style.fontSize = Math.min(215, (215 * 900) / g.measureText(widest).width) + 'px';
 }
-const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), 'label', esc(l.text)) }))));
+const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), l.city ? 'label city' : 'label', esc(l.text)) }))));
 const frame = (c, age) => `${c.src}/${String(((c.first + Math.floor(age * 30 + 1e-6)) % c.frames) + 1).padStart(4, '0')}.jpg`;
 const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   const html = {
-    photo: () => `<div class="bar"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div><div class="pic"><img src="${esc(c.frames ? frame(c, 0) : c.src)}"></div>`,
-    headline: () => `<div class="bar"><b>${esc(c.source)}</b><u>${esc(c.date)}</u></div><div class="paper"><p>${c.text.split(' ').map((w) => `<mark>${esc(w)} </mark>`).join('')}</p><small>Headline as published</small></div>`,
+    news: () => (c.headline ? `<div class="bar"><b>${esc(c.source)}</b><u>${esc(c.date)}</u></div><div class="paper"><p>${c.headline.split(' ').map((w) => `<mark>${esc(w)} </mark>`).join('')}</p></div>` : '')
+      + `<div class="pic"><img src="${esc(c.frames ? frame(c, 0) : c.src)}"></div><div class="bar foot"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div>`,
     stat: () => `${esc(c.pre)}<strong></strong>${esc(c.post)}`,
     claims: () => c.sides.map((x) => `<div><small>${esc(x.who)}</small>${esc(x.says)}</div>`).join(''),
   }[c.kind]();
   const e = el($('cards'), { stat: 'stat', claims: 'claims' }[c.kind] ?? 'card', html);
-  if (c.kind === 'headline' && c.above) e.style.bottom = '860px';
-  else if (c.kind !== 'claims') e.style.top = { stat: 1120, photo: 1074, headline: 1074 }[c.kind] + 'px';
+  if (c.kind !== 'claims') e.style.bottom = H - 1540 + 'px';
   return { ...c, e };
 })));
-const words = (parent, list, t, lift) => {
-  parent.innerHTML = list.map((w) => { const k = step(t, w.t - 0.05, 0.14); return `<span class="${w.em ? 'em' : ''}" style="opacity:${k};transform:translateY(${(1 - k) * lift}px)">${esc(w.w)} </span>`; }).join('');
+// The whole line stands from the start, so it is centred; each word lights up when it is said.
+const words = (parent, list, t, rest) => {
+  parent.innerHTML = list.map((w) => { const k = step(t, w.t - 0.05, 0.14); return `<span class="${w.em && k > 0.5 ? 'em' : ''}" style="opacity:${rest + (1 - rest) * k}">${esc(w.w)}</span>`; }).join(' ');
 };
 $('prog').innerHTML = stories.map(() => '<div><i></i></div>').join('');
 $('bug').textContent = theme.bug ?? '';
@@ -334,30 +352,30 @@ async function overlay(t) {
   if (hookOn) {
     const n = plan.hook.words.length, cut = Math.ceil(n / 2) - (n > 8 ? 1 : 0);
     $('hook').innerHTML = '<div></div><div></div>';
-    [plan.hook.words.slice(0, cut), plan.hook.words.slice(cut)].forEach((l, i) => words($('hook').children[i], l.map((w) => ({ ...w, w: w.w.toUpperCase().replace(/\.$/, '') })), t, 26));
+    [plan.hook.words.slice(0, cut), plan.hook.words.slice(cut)].forEach((l, i) => words($('hook').children[i], l.map((w) => ({ ...w, w: w.w.toUpperCase().replace(/\.$/, '') })), t, 0));
     const left = Math.round(1440 * (1 - step(t, INTRO, plan.hook.end - INTRO)));
     $('clock').textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
   }
   $('shade').style.opacity = step(t, first.start - 0.4, 0.5) * (1 - step(t, plan.outro.start - 0.4, 0.4));
   const cap = plan.captions.find((c) => t >= c.start - 0.05 && t < c.end);
-  if (cap) words($('cap'), cap.words, t, 16); else $('cap').innerHTML = '';
+  if (cap) words($('cap'), cap.words, t, 0.38); else $('cap').innerHTML = '';
   for (const l of labels) {
     const k = shown(t, l.start, l.end), p = vec(l.lat, l.lon);
     l.e.style.display = k > 0 && p.dot(camera.position) > 1 ? '' : 'none';
     if (k <= 0) continue;
     p.project(camera);
-    l.e.style.left = clamp(((p.x + 1) / 2) * W, 150, W - 150) + 'px'; l.e.style.top = Math.max(((1 - p.y) / 2) * H + (l.dy ?? 0), 375) + (1 - k) * 14 + 'px'; l.e.style.opacity = k;
+    l.e.style.left = clamp(((p.x + 1) / 2) * W, 190, W - 190) + 'px'; l.e.style.top = Math.max(((1 - p.y) / 2) * H + l.dy, l.min) + 'px'; l.e.style.opacity = k;
   }
   for (const c of cards) {
     const k = shown(t, c.start, c.end, 0.24);
     c.e.style.display = k > 0 ? '' : 'none';
     if (k <= 0) continue;
-    const enter = out(step(t, c.start, 0.35)), age = t - c.start;
-    c.e.style.opacity = k; c.e.style.transform = `translateY(${(1 - enter) * 34}px) scale(${0.95 + 0.05 * enter})`;
+    const enter = 1 - (1 - step(t, c.start, 0.5)) ** 4, age = t - c.start;
+    c.e.style.opacity = k; c.e.style.transform = `translateY(${(1 - enter) * 26}px)`;
     if (c.frames > 1) { const i = c.e.querySelector('img'), src = frame(c, age); if (i.getAttribute('src') !== src) { i.src = src; loading.push(i.decode()); } }
-    else if (c.kind === 'photo') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
+    else if (c.kind === 'news') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
     if (c.kind === 'stat') { const v = c.value * out(step(t, c.start + 0.05, 0.8)); c.e.querySelector('strong').textContent = (c.prefix ?? '') + v.toLocaleString('en-US', { minimumFractionDigits: c.decimals ?? 0, maximumFractionDigits: c.decimals ?? 0 }) + (c.suffix ?? ''); }
-    if (c.kind === 'headline') { const m = [...c.e.querySelectorAll('mark')], done = step(t, c.start + 0.4, 1.6) * m.length * 0.75; m.forEach((x, i) => x.style.setProperty('--w', clamp(done - i) * 100 + '%')); }
+    if (c.headline) { const m = [...c.e.querySelectorAll('mark')], done = step(t, c.start + 0.4, 1.6) * m.length * 0.75; m.forEach((x, i) => x.style.setProperty('--w', clamp(done - i) * 100 + '%')); }
   }
   $('prog').style.display = $('bug').style.display = theme.chrome && t > first.start - 0.3 && !outro ? 'flex' : 'none';
   if (theme.chrome) [...$('prog').children].forEach((d, i) => (d.firstChild.style.width = step(t, stories[i].start, stories[i].end - stories[i].start) * 100 + '%'));
