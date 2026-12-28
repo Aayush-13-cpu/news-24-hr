@@ -117,6 +117,23 @@ def numbers(s: str) -> set[str]:
     return {n.rstrip(".") for n in re.findall(r"\d[\d.]*", s)} | {str(SMALL[w]) for w in re.findall(r"[a-z]+", s) if w in SMALL and w != "one"}
 
 
+def settle(story: dict) -> dict:
+    """Mends what does not touch the facts, so a good story is not lost over a label or a village that is not on the map."""
+    home = [c["iso"] for n in story["countries"] if (c := locate(n)) and c["country"]]
+    for b in story["beats"]:
+        if not locate(b["place"]) and home:
+            words = b["place"].split()
+            b["place"] = next((part for n in range(len(words), 0, -1) for i in range(len(words) - n + 1)
+                               if (at := locate(part := " ".join(words[i:i + n]), home)) and at["iso"] in home), countries()[home[0]]["name"])
+        if b["number"] and (not re.search(r"\d", b["number"]) or not numbers(b["number"]) <= numbers(b["text"])):
+            b["number"] = ""
+        if b["animation"] in ("strike", "route") and not locate(b["animation_from"]):
+            b["animation"] = {"strike": "explosion", "route": "none"}[b["animation"]]
+        b["number_before"] = "" if re.search(r"\d", b["number_before"]) else b["number_before"].strip()
+        b["number_after"] = " ".join(re.split(r"[,.;:]", b["number_after"])[0].split()[:6])
+    return story
+
+
 def problems(story: dict, source: str) -> list[str]:
     """What is wrong with a story, in words the model can act on."""
     out, known = [], f" {plain(source)} "
@@ -170,7 +187,7 @@ def write(group: dict) -> dict | None:
     feedback = ""
     for seed in range(1, 4):
         try:
-            story = ask(WRITE.format(sources=source, props="; ".join(f"{k}: {v}" for k, v in PROPS.items()), feedback=feedback), STORY, 900, seed)
+            story = settle(ask(WRITE.format(sources=source, props="; ".join(f"{k}: {v}" for k, v in PROPS.items()), feedback=feedback), STORY, 900, seed))
         except (json.JSONDecodeError, requests.HTTPError) as e:
             print("  no usable answer:", e)
             continue
@@ -194,7 +211,7 @@ These are recent posts from official accounts. Each has a video or a photo:
 {posts}
 
 Pick the posts whose picture very likely shows this same event, its place or the people in it. The posts can be in any language.
-A post about another event in the same country does not fit. An empty list is a good answer. At most 3, the best first.
+A post about another event in the same country does not fit. Leave out text cards, greetings and studio interviews. An empty list is a good answer. At most 3, the best first.
 title: 1 to 4 English words that say what the picture shows, without claiming more than the post says."""
 
 

@@ -8,8 +8,10 @@ from pipeline.audio import spoken
 from pipeline.build import chunks, when
 from pipeline.audio import tidy
 from pipeline.clips import fetch_media, from_bluesky, from_telegram, from_x
+from pipeline.common import locate
+from pipeline.media import near
 from pipeline.scrape import cluster
-from pipeline.write import convert, numbers, problems
+from pipeline.write import convert, numbers, problems, settle
 
 SOURCE = "Fire at Havana port. The army of Cuba says 1,750 people fled and three ships burned, Maria Lopez reported."
 BEAT = {"text": "Cuba says 1,750 people have fled a fire in the port of Havana after three ships burned there.", "place": "Havana", "zoom": "city", "emphasis": ["fled"], "animation": "fire",
@@ -32,6 +34,16 @@ def test_invented_facts_are_found():
     lost = copy.deepcopy(STORY)
     lost["beats"][0]["place"] = "Atlantis"
     assert any("Atlantis" in p for p in problems(lost, SOURCE))
+
+
+def test_small_slips_are_mended():
+    story = copy.deepcopy(STORY)
+    story["beats"][0] |= {"place": "Port of Havana", "number_before": "1,750", "number_after": "people fled, and another man died for a"}
+    story["beats"][1] |= {"place": "Atlantis", "number": "0", "animation": "strike", "animation_from": "nowhere"}
+    a, b = settle(story)["beats"]
+    assert (a["place"], a["number_before"], a["number_after"]) == ("Havana", "", "people fled")
+    assert (b["place"], b["number"], b["animation"]) == ("Cuba", "", "explosion")
+    assert problems(story, SOURCE) == []
 
 
 def test_numbers():
@@ -84,10 +96,16 @@ def test_words_with_one_start_are_spread_and_silence_is_cut():
     voice = np.concatenate([np.zeros(2400), np.full(24000, 0.5), np.zeros(9600)]).astype(np.float32)
     samples, starts = tidy(voice, [0.1, 0.5, 0.5, 0.9])
     assert len(samples) / 24000 == pytest.approx(1.11, abs=0.02)
-    assert starts == pytest.approx([0.03, 0.43, 0.63, 0.83], abs=0.02)
+    assert starts == pytest.approx([0.0, 0.33, 0.53, 0.73], abs=0.02)
 
 
 def test_bluesky_posts_without_reposts():
     post = {"uri": "at://x/app.bsky.feed.post/1", "author": {"handle": "who.int"}, "indexedAt": "2026-12-28T08:00:00.000Z", "record": {"text": "Ebola"}, "embed": {"playlist": "https://video.bsky.app/a/playlist.m3u8"}}
     (found,) = from_bluesky(json.dumps({"feed": [{"post": post}, {"post": post, "reason": {}}]}))
     assert found["media"] == [{"kind": "video", "url": "https://video.bsky.app/a/playlist.m3u8"}]
+
+
+def test_photo_is_from_the_right_washington():
+    def at(lat, lon): return {"GPSLatitude": {"value": lat}, "GPSLongitude": {"value": lon}}
+    dc = locate("Washington", ["US"])
+    assert near(at(38.9, -77.0), dc) and near({}, dc) and not near(at(37.1, -113.5), dc)

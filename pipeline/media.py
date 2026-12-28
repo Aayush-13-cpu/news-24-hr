@@ -15,6 +15,10 @@ OPEN = re.compile(r"^(cc0|pd|public domain|cc[ -]by[ -]\d)", re.I)
 BAD = re.compile(r"logo|icon|map|flag|coat of arms|diagram|chart|locator|seal|stamp|poster|painting|refugee|famil|child|portrait|wedding|funeral|settlement|fish|bird|insect|species|\(genus|\.svg", re.I)
 
 
+# "Singapore" alone also finds cakes and people: a search for just a place has to show the place.
+VIEW = re.compile(r"skyline|cityscape|panorama|aerial|view|street|avenue|boulevard|square|building|palace|parliament|bridge|port|harbou?r|waterfront|malecon|downtown|station|border|airport|tower|stadium|mosque|cathedral|city hall", re.I)
+
+
 def text(meta: dict, key: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(meta.get(key, {}).get("value", "")))).strip()
 
@@ -30,8 +34,18 @@ def in_country(meta: dict, about: str, isos: tuple[str, ...]) -> bool:
     return any(min(x for x, _ in r) - 0.5 <= lon <= max(x for x, _ in r) + 0.5 and min(y for _, y in r) - 0.5 <= lat <= max(y for _, y in r) + 0.5 for r in rings)
 
 
+def near(meta: dict, place: dict | None) -> bool:
+    """A photo with a position has to be from that city, not from its namesake."""
+    try:
+        lat, lon = float(text(meta, "GPSLatitude")), float(text(meta, "GPSLongitude"))
+    except ValueError:
+        return True
+    return not place or place["country"] or (abs(lat - place["lat"]) < 1 and abs(lon - place["lon"]) < 1.5)
+
+
 @lru_cache
 def search(query: str, isos: tuple[str, ...]) -> list[dict]:
+    query = "Washington, D.C." if plain(query) == "washington" else query
     params = {
         "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrnamespace": 6, "gsrlimit": 50,
         "gsrsearch": f"{query} filemime:image/jpeg filew:>1000 haslicense:attribution|unrestricted", "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280}
@@ -40,6 +54,7 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
         if (r := http.get("https://commons.wikimedia.org/w/api.php", timeout=30, params=params)).status_code != 429:
             break
     r.raise_for_status()
+    just_place = locate(query, isos) or all(locate(w, isos) for w in query.split())
     out = []
     for page in sorted(r.json().get("query", {}).get("pages", []), key=lambda p: p["index"]):
         info = page["imageinfo"][0]
@@ -47,7 +62,7 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
         about = plain(title + " " + text(meta, "ImageDescription"))
         year = re.search(r"\b(19|20)\d\d\b", text(meta, "DateTimeOriginal"))
         if (OPEN.match(text(meta, "LicenseShortName")) and not BAD.search(f"{title} {about}") and info["width"] > 1.2 * info["height"]
-                and plain(query).split()[0] in plain(title) and all(w[:5] in about for w in plain(query).split()) and in_country(meta, about, isos) and year and int(year[0]) >= 2005):
+                and plain(query).split()[0] in plain(title) and all(w[:5] in about for w in plain(query).split()) and in_country(meta, about, isos) and (not just_place or VIEW.search(title + " " + about) and near(meta, locate(query, isos))) and year and int(year[0]) >= 2005):
             out.append({"image": info["thumburl"], "page": info["descriptionurl"], "year": int(year[0]),
                         "artist": text(meta, "Artist")[:60] or "unknown", "license": text(meta, "LicenseShortName")})
     return sorted(out, key=lambda p: -(p["year"] // 6))

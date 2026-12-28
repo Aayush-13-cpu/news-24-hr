@@ -66,7 +66,7 @@ def places() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for f in data["features"]:
         p = f["properties"]
-        for name in {plain(p["name"]), plain(p["nameascii"] or ""), plain(p["namealt"] or "")} - {""}:
+        for name in {plain(p["name"]), plain(p["name"].split(",")[0]), plain(p["nameascii"] or ""), plain(p["namealt"] or "")} - {""}:
             out.setdefault(name, []).append(p)
     return out
 

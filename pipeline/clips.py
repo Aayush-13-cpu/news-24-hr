@@ -129,7 +129,7 @@ def cut(source: Path, folder: Path, still: bool) -> int:
         length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(source)], check=True, capture_output=True, text=True).stdout)
         start = max(0.0, min(length * 0.15, 4, length - SECONDS))  # past the title card that many clips open with
     look = (f"[0:v]{'' if still else f'fps={FPS},'}split[a][b];[a]scale=972:544:force_original_aspect_ratio=increase,crop=972:544,boxblur=24:2,eq=brightness=-0.12[back];"
-            "[b]scale=972:544:force_original_aspect_ratio=decrease[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuvj420p[v]")
+            "[b]scale=-2:734,crop=min(iw\\,972):544:(iw-ow)/2:(ih-oh)*0.3[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuvj420p[v]")
     wide = f"[0:v]{'' if still else f'fps={FPS},'}scale=972:544:force_original_aspect_ratio=increase,crop=972:544,format=yuvj420p[v]"
     w, h = map(int, subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source)], check=True, capture_output=True, text=True).stdout.strip().split("x")[:2])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-filter_complex", wide if w > 1.25 * h else look, "-map", "[v]",

@@ -121,7 +121,7 @@ def build(script: dict, theme: str) -> dict:
             place = locate(b["focus"], isos) or locate(isos[0])
             cam = {"lat": place["lat"], "lon": place["lon"], "span": b.get("span") or span_of(place, b.get("zoom", "country"))}
             labels = []
-            for iso in isos:
+            for iso in isos if not b.get("claims") else [place["iso"]]:  # the two claims cover other labels
                 name = countries()[iso]["name"]
                 said = any(plain(name).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"])
                 if iso not in seen and (said or iso == place["iso"] or iso == isos[0] or i == len(beats) - 1):

@@ -10,6 +10,7 @@ import numpy as np
 from .common import CACHE, CHANNEL, fetch, plain
 
 RATE = 24000
+LATE = 0.1  # Kokoro's word marks trail the voice by about this much, measured against Whisper
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/"
 MODEL = ("kokoro-v1.0.onnx", "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a")
 VOICES = ("voices-v1.0.bin", "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d")
@@ -29,7 +30,7 @@ def tidy(samples: np.ndarray, starts: list[float]) -> tuple[np.ndarray, list[flo
     a, b = max(0, loud[0] - int(0.03 * RATE)), min(len(samples), loud[-1] + int(0.08 * RATE))
     samples = samples[a:b].copy()
     samples[-240:] *= np.linspace(1, 0, len(samples[-240:]))
-    times, i = [max(0.0, t - a / RATE) for t in starts], 0
+    times, i = [max(0.0, t - a / RATE - LATE) for t in starts], 0
     while i < len(times):
         j = next((k for k in range(i, len(times)) if times[k] > times[i]), len(times))
         until = times[j] if j < len(times) else len(samples) / RATE
