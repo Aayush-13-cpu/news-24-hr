@@ -46,6 +46,20 @@ def near(meta: dict, place: dict | None) -> bool:
 busy = 0  # searches given up in a row
 
 
+def article_pictures(title: str) -> list[dict]:
+    """The pictures in the Wikipedia article about a place. Works while the search of Wikimedia is overloaded."""
+    params = {"action": "query", "format": "json", "formatversion": 2, "generator": "images", "titles": title, "redirects": 1, "gimlimit": 50, "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280}
+    out, more = [], {}
+    for _ in range(6):
+        time.sleep(1)
+        r = http.get("https://en.wikipedia.org/w/api.php", timeout=30, params=params | more)
+        r.raise_for_status()
+        out += [p | {"index": len(out) + i} for i, p in enumerate(r.json().get("query", {}).get("pages", [])) if re.search(r"\.jpe?g$", p["title"], re.I) and p.get("imageinfo")]
+        if not (more := r.json().get("continue")):
+            break
+    return out
+
+
 @lru_cache
 def search(query: str, isos: tuple[str, ...]) -> list[dict]:
     global busy
@@ -59,19 +73,22 @@ def search(query: str, isos: tuple[str, ...]) -> list[dict]:
         if r.status_code != 429 and "error" not in r.json():  # "search is too busy" comes with status 200
             break
     r.raise_for_status()
+    just_place = locate(query, isos) or all(locate(w, isos) for w in query.split())
     if "error" in r.json():
         busy += 1
-        raise requests.RequestException(r.json()["error"].get("code"))
-    busy = 0
-    just_place = locate(query, isos) or all(locate(w, isos) for w in query.split())
+        if not just_place:
+            raise requests.RequestException(r.json()["error"].get("code"))
+        pages, article = article_pictures(query), True
+    else:
+        busy, article, pages = 0, False, r.json().get("query", {}).get("pages", [])
     out = []
-    for page in sorted(r.json().get("query", {}).get("pages", []), key=lambda p: p["index"]):
+    for page in sorted(pages, key=lambda p: p["index"]):
         info = page["imageinfo"][0]
         meta, title = info["extmetadata"], page["title"]
         about = plain(title + " " + text(meta, "ImageDescription"))
         year = re.search(r"\b(19|20)\d\d\b", text(meta, "DateTimeOriginal"))
         if (OPEN.match(text(meta, "LicenseShortName")) and not BAD.search(f"{title} {about}") and info["width"] > 1.2 * info["height"]
-                and plain(query).split()[0] in plain(title) and all(w[:5] in about for w in plain(query).split()) and in_country(meta, about, isos) and (not just_place or VIEW.search(title + " " + about) and near(meta, locate(query, isos))) and year and int(year[0]) >= 2005):
+                and (article or plain(query).split()[0] in plain(title)) and all(w[:5] in about for w in plain(query).split()) and (article or in_country(meta, about, isos)) and (not just_place or VIEW.search(title + " " + about) and near(meta, locate(query, isos))) and year and int(year[0]) >= 2005):
             out.append({"image": info["thumburl"], "page": info["descriptionurl"], "year": int(year[0]),
                         "artist": text(meta, "Artist")[:60] or "unknown", "license": text(meta, "LicenseShortName")})
     return sorted(out, key=lambda p: -(p["year"] // 6))

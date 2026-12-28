@@ -4,6 +4,7 @@ import json
 import numpy as np
 import pytest
 
+from pipeline import media, write
 from pipeline.audio import spoken
 from pipeline.build import chunks, frame, outline, seen, when
 from pipeline.audio import tidy
@@ -109,6 +110,31 @@ def test_photo_is_from_the_right_washington():
     def at(lat, lon): return {"GPSLatitude": {"value": lat}, "GPSLongitude": {"value": lon}}
     dc = locate("Washington", ["US"])
     assert near(at(38.9, -77.0), dc) and near({}, dc) and not near(at(37.1, -113.5), dc)
+
+
+def test_busy_photo_search_falls_back_to_the_article(monkeypatch):
+    def meta(lic): return {"LicenseShortName": {"value": lic}, "DateTimeOriginal": {"value": "2013"}, "Artist": {"value": "A"}}
+    def page(i, name, lic): return {"index": i, "title": f"File:{name}.jpg", "imageinfo": [{"width": 1600, "height": 900, "thumburl": name, "descriptionurl": name, "extmetadata": meta(lic)}]}
+    class Busy:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"error": {"code": "too-busy"}}
+    monkeypatch.setattr(media, "busy", 5)
+    monkeypatch.setattr(media.time, "sleep", lambda s: None)
+    monkeypatch.setattr(media.http, "get", lambda *a, **k: Busy())
+    monkeypatch.setattr(media, "article_pictures", lambda title: [page(0, "Boulevard in Kinshasa", "CC BY 2.0"), page(1, "Kinshasa street", "CC BY-SA 4.0"), page(2, "Kinshasa map view", "CC0")])
+    assert [p["image"] for p in media.search("Kinshasa", ("CD",))] == ["Boulevard in Kinshasa"]
+    with pytest.raises(media.requests.RequestException):
+        media.search("Ebola treatment", ("CD",))
+
+
+def test_only_two_clips_that_look_right_are_used(monkeypatch):
+    posts = [{"url": str(i), "text": "fire in Havana", "countries": ["Cuba"], "name": "a", "time": "2026-12-28T08:00", "media": [{"kind": "video"}]} for i in range(4)]
+    looked = []
+    monkeypatch.setattr(write, "looks_right", lambda post, told: looked.append(post["url"]) or post["url"] != "0")
+    monkeypatch.setattr(write, "ask", lambda *a, **k: {"picks": [{"post": i, "title": "Fire"} for i in range(4)]})
+    monkeypatch.setattr(write, "search", lambda queries: [])
+    assert [p["url"] for p in write.pick(STORY | {"headline": "Fire in Havana", "search": []}, posts)] == ["1", "2"] and looked == ["0", "1", "2"]
 
 
 @pytest.mark.parametrize("iso", ["US", "RU", "CL", "ID", "CU", "BD", "LB", "FR"])
