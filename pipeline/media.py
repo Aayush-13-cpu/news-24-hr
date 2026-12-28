@@ -43,20 +43,26 @@ def near(meta: dict, place: dict | None) -> bool:
     return not place or place["country"] or (abs(lat - place["lat"]) < 1 and abs(lon - place["lon"]) < 1.5)
 
 
+busy = 0  # searches given up in a row
+
+
 @lru_cache
 def search(query: str, isos: tuple[str, ...]) -> list[dict]:
+    global busy
     query = "Washington, D.C." if plain(query) == "washington" else query
     params = {
         "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrnamespace": 6, "gsrlimit": 50,
         "gsrsearch": f"{query} filemime:image/jpeg filew:>1000 haslicense:attribution|unrestricted", "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": 1280}
-    for wait in (1, 4, 10, 20, 40):  # one request a second keeps Wikimedia from answering 429
+    for wait in (1, 4, 10, 20, 40) if busy < 2 else (1, 5):  # one request a second keeps Wikimedia from answering 429
         time.sleep(wait)
         r = http.get("https://commons.wikimedia.org/w/api.php", timeout=30, params=params)
         if r.status_code != 429 and "error" not in r.json():  # "search is too busy" comes with status 200
             break
     r.raise_for_status()
     if "error" in r.json():
+        busy += 1
         raise requests.RequestException(r.json()["error"].get("code"))
+    busy = 0
     just_place = locate(query, isos) or all(locate(w, isos) for w in query.split())
     out = []
     for page in sorted(r.json().get("query", {}).get("pages", []), key=lambda p: p["index"]):

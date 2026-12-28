@@ -239,16 +239,14 @@ def pick(story: dict, found: list[dict]) -> list[dict]:
     return out
 
 
-KINDS = ["real footage or photo", "person talking to the camera or in a studio", "text card, graphic, map or screenshot", "AI picture, drawing or game", "nothing to see"]
-LOOK = """The picture shows three moments of a social media post, side by side. The post says:
-<source>{text}</source>
+LOOK = """These are three moments of one social media video, side by side.
 
-It would illustrate this news story: {story}
-
-seen: what is really in the picture, in a few words.
-kind: what sort of picture it is. Smooth, perfect, painted-looking scenes with big news lettering are usually AI pictures or graphics.
-graphic: true if dead, bleeding or badly hurt people can be seen.
-fits: true if a viewer would find that it belongs to this story."""
+seen: what is in the picture, in a few words.
+filmed: true if a camera recorded this real scene, also if it is dark, shaky or blurred or has a small caption or logo. False for drawings, computer graphics, animations and screenshots.
+lettering: true if a headline, article or chart takes up most of the picture.
+talking: true if it only shows a person talking to the camera.
+wounded: true only if a dead or bleeding person is clearly visible.
+related: the post says "{text}". True if the scene could belong to this news: {story}"""
 
 
 def looks_right(post: dict, told: str) -> bool:
@@ -262,13 +260,13 @@ def looks_right(post: dict, told: str) -> bool:
     data = io.BytesIO()
     strip.save(data, "JPEG", quality=88)
     try:
-        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), kind={"enum": KINDS}, graphic={"type": "boolean"}, fits={"type": "boolean"}), 160,
+        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), **{k: {"type": "boolean"} for k in ("filmed", "lettering", "talking", "wounded", "related")}), 160,
                 image="data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode())
     except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
         print("  not looked at, so not used:", post["url"], str(e)[:100])
         return False
     print("  look:", post["url"], v)
-    return v["kind"] == KINDS[0] and v["fits"] and not v["graphic"]
+    return v["filmed"] and v["related"] and not (v["lettering"] or v["talking"] or v["wounded"])
 
 
 def choose(groups: list[dict]) -> list[int]:

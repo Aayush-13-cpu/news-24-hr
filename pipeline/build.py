@@ -135,7 +135,7 @@ def build(script: dict, theme: str) -> dict:
         if n:
             sounds += [(begin - 0.85, "whoosh"), (begin + 0.2, "thump")]
         footage = clips(s.get("clips", []), WORK / "clips", n)
-        pictures = footage + photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"], 3 - len(footage))
+        pictures = footage + photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"], max(0, 2 - len(footage)))
         credits += [f"{p['title']}: {p['full_credit']} {p['page']}" for p in pictures]
         for i, b in enumerate(s["beats"]):
             red = [*b.get("red", []), *(w for iso in isos for w in [countries()[iso]["name"]])]
