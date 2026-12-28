@@ -145,10 +145,13 @@ def cut(source: Path, folder: Path, still: bool) -> int:
     if not still:
         length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(source)], check=True, capture_output=True, text=True).stdout)
         start = max(0.0, min(length * 0.15, 4, length - SECONDS))  # past the title card that many clips open with
-    look = (f"[0:v]{'' if still else f'fps={FPS},'}split[a][b];[a]scale=972:544:force_original_aspect_ratio=increase,crop=972:544,boxblur=24:2,eq=brightness=-0.12[back];"
-            "[b]scale=-2:734,crop=min(iw\\,972):544:(iw-ow)/2:(ih-oh)*0.3[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuvj420p[v]")
-    wide = f"[0:v]{'' if still else f'fps={FPS},'}scale=972:544:force_original_aspect_ratio=increase,crop=972:544,format=yuvj420p[v]"
     w, h = map(int, subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source)], check=True, capture_output=True, text=True).stdout.strip().split("x")[:2])
+    # Night footage filmed on a phone is close to black in a small card.
+    light = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(source), "-frames:v", "1", "-vf", "scale=32:32,format=gray", "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    gamma = ",eq=gamma=1.5" if sum(light) < 40 * len(light) else ""
+    look = (f"[0:v]{'' if still else f'fps={FPS},'}split[a][b];[a]scale=972:544:force_original_aspect_ratio=increase,crop=972:544,boxblur=24:2,eq=brightness=-0.12[back];"
+            f"[b]scale=-2:{1000 if h > 1.4 * w else 734},crop=min(iw\\,972):544:(iw-ow)/2:(ih-oh)*0.4[front];[back][front]overlay=(W-w)/2:(H-h)/2{gamma},format=yuvj420p[v]")
+    wide = f"[0:v]{'' if still else f'fps={FPS},'}scale=972:544:force_original_aspect_ratio=increase,crop=972:544{gamma},format=yuvj420p[v]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-filter_complex", wide if w > 1.25 * h else look, "-map", "[v]",
                     "-frames:v", "1" if still else str(SECONDS * FPS), "-q:v", "4", str(folder / "%04d.jpg")], check=True, timeout=180)
     return len(list(folder.glob("*.jpg")))
@@ -172,7 +175,7 @@ def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
             raw.unlink(missing_ok=True)
         if count:
             day = datetime.fromisoformat(p["time"]).strftime("%d %b").upper()
-            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p["title"], "credit": f"{p['name']} / {SITES[p['site']]} · {day}".upper(),
+            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p["title"], "credit": f"{p['name'].split('.')[0]} / {SITES[p['site']]} · {day}".upper(),
                         "full_credit": f"{p['name']} on {SITES[p['site']]}, {day}", "page": p["url"]})
     return out
 

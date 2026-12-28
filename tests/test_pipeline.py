@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pipeline.audio import spoken
-from pipeline.build import chunks, when
+from pipeline.build import chunks, frame, outline, seen, when
 from pipeline.audio import tidy
 from pipeline.clips import fetch_media, from_bluesky, from_telegram, from_x
 from pipeline.common import locate
@@ -109,3 +109,15 @@ def test_photo_is_from_the_right_washington():
     def at(lat, lon): return {"GPSLatitude": {"value": lat}, "GPSLongitude": {"value": lon}}
     dc = locate("Washington", ["US"])
     assert near(at(38.9, -77.0), dc) and near({}, dc) and not near(at(37.1, -113.5), dc)
+
+
+@pytest.mark.parametrize("iso", ["US", "RU", "CL", "ID", "CU", "BD", "LB", "FR"])
+def test_the_whole_country_is_in_the_picture(iso):
+    cam = frame([iso])
+    points = [seen(cam["lat"], cam["lon"], y, x) for y, x in outline([iso])]
+    assert max(abs(x) for x, _ in points) < cam["span"] / 2
+    assert max(y for _, y in points) - min(y for _, y in points) < cam["span"] * 0.5  # the free height above the card
+
+
+def test_far_territories_do_not_move_the_camera():
+    assert max(y for y, _ in outline(["US"])) > 70 and min(y for y, _ in outline(["FR"])) > 40

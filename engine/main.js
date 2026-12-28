@@ -111,7 +111,7 @@ async function patch(story) {
   if (patches.has(story)) return patches.get(story);
   for (const [k, p] of patches) { p.detail.dispose(); p.flag.dispose(); p.id.dispose(); patches.delete(k); }
   const img = await image(story.patch.src);
-  const line = clamp(((story.beats[0].cam.span / 1080) * img.width) / (story.patch.box[2] - story.patch.box[0]) * 3.2, 0.9, 14);
+  const line = clamp(((story.beats[0].cam.span / 1080) * img.width) / (story.patch.box[2] - story.patch.box[0]) * 2.5, 0.9, 12);
   const p = { box: story.patch.box, detail: texture(drawBorders(img, story.patch.box, line * 0.45)), ...drawFlags(story.countries.map((c) => c.iso), story.patch.box, img.width, line) };
   patches.set(story, p);
   return p;
@@ -324,7 +324,8 @@ $('brand').innerHTML = theme.brand.map((l) => `<span>${esc(l)}</span>`).join('')
   await document.fonts.load('215px Anton'); g.font = '215px Anton';
   $('brand').style.fontSize = Math.min(215, (215 * 900) / g.measureText(widest).width) + 'px';
 }
-const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), l.city ? 'label city' : 'label', esc(l.text)) }))));
+await document.fonts.load('800 40px Playfair');
+const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), l.city ? `label city ${l.city}` : 'label', esc(l.text)) }))));
 const frame = (c, age) => `${c.src}/${String(((c.first + Math.floor(age * 30 + 1e-6)) % c.frames) + 1).padStart(4, '0')}.jpg`;
 const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   const html = {
@@ -335,6 +336,8 @@ const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   }[c.kind]();
   const e = el($('cards'), { stat: 'stat', claims: 'claims' }[c.kind] ?? 'card', html);
   if (c.kind !== 'claims') e.style.bottom = H - 1540 + 'px';
+  const p = e.querySelector('p');
+  if (p) for (let size = 40; size > 26; size--) { p.style.font = `800 ${size}px/1.28 Playfair`; if (p.offsetHeight < size * 1.28 * 2.5) break; } // two lines, so the card never covers the country
   return { ...c, e };
 })));
 // The whole line stands from the start, so it is centred; each word lights up when it is said.

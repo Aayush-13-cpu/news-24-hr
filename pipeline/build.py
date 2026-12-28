@@ -59,7 +59,7 @@ def frame(isos: list[str]) -> dict:
     for _ in range(4):  # centre what is seen, not the numbers of the box
         east, north = zip(*(seen(lat, lon, y, x) for y, x in points))
         lat, lon = lat + (max(north) + min(north)) / 2, lon + (max(east) + min(east)) / 2 / max(0.3, math.cos(math.radians(lat)))
-    span = max((max(east) - min(east)) * 1.22, (max(north) - min(north)) * 1.95)
+    span = max((max(east) - min(east)) * 1.22, (max(north) - min(north)) * 2.15)
     return {"lat": lat, "lon": (lon + 180) % 360 - 180, "span": round(min(100, max(7, span)), 2)}
 
 
@@ -153,7 +153,7 @@ def build(script: dict, theme: str) -> dict:
             here = place["iso"] if place["iso"] in isos else isos[0]
             pair = [here, *(x for x in isos if x != here)][:2]
             # A second flag only with that whole country in the picture, and then it stays.
-            two = two or len(pair) == 2 and frame(pair)["span"] <= 75 and bool(b.get("claims") or b.get("zoom") == "wide" or any(plain(countries()[pair[1]]["name"]).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"]))
+            two = two or len(pair) == 2 and frame(pair)["span"] <= 75 and bool(b.get("claims") or frame(pair)["span"] < 3 * frame([here])["span"] and (b.get("zoom") == "wide" or any(plain(countries()[pair[1]]["name"]).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"])))
             cam = frame(pair if two else [here])
             cam["span"] *= 1 if i % 2 else 1.07  # a slow push from beat to beat
             labels = []
@@ -164,9 +164,10 @@ def build(script: dict, theme: str) -> dict:
                 area = outline([iso])
                 if iso == here or two and iso in pair:  # above the middle of the country
                     middle = frame([iso])
-                    labels.append({"text": name.upper(), "lat": max(y for y, _ in area), "lon": middle["lon"], "at": max(start, shown[iso] + 0.2), "dy": -40, "min": 505 if b.get("claims") else 385})
+                    labels.append({"text": name.upper(), "lat": max(y for y, _ in area) if iso == here else countries()[iso]["lat"], "lon": middle["lon"] if iso == here else countries()[iso]["lon"],
+                                   "at": max(start, shown[iso] + 0.2), "dy": -40 if iso == here else 0, "min": 505 if b.get("claims") else 385})
             if not place["country"]:
-                labels.append({"text": place["name"].upper(), "city": True, "lat": place["lat"], "lon": place["lon"], "at": max(start, when(b["focus"], b["words"], start + 0.5)), "dy": 0, "min": 0})
+                labels.append({"text": place["name"].upper(), "city": "bare" if b.get("props") else "pin", "lat": place["lat"], "lon": place["lon"], "at": max(start, when(b["focus"], b["words"], start + 0.5)), "dy": 52 if b.get("props") else 0, "min": 0})
             props = []
             for p in b.get("props", []):
                 spot = locate(p.get("place") or b["focus"], isos) or place
