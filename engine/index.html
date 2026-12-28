@@ -17,7 +17,9 @@ body>*{position:absolute}
  font:150px/190px Mono;text-align:center;letter-spacing:-4px;text-shadow:0 0 30px var(--accent);box-shadow:0 0 34px -6px var(--accent)}
 #cap{left:60px;right:60px;top:258px;text-align:center;font-size:47px;text-shadow:0 3px 9px #000d,0 0 3px #000}
 #cap span,#hook span{display:inline-block;white-space:pre}
-.em{color:var(--accent)}
+.em{color:color-mix(in srgb,var(--accent) 80%,#fff)}
+#cap .em{text-shadow:0 2px 5px #000b}
+#date{left:0;right:0;top:1480px;text-align:center}#date b{display:inline-block;padding:18px 44px;border-radius:14px;background:var(--accent);color:var(--on);font:900 46px Inter;letter-spacing:5px}
 .label{font:900 45px Inter;letter-spacing:4px;text-shadow:0 3px 8px #000c,0 0 4px #000;transform:translate(-50%,-50%);white-space:nowrap}
 .card{left:216px;width:648px;border-radius:16px;overflow:hidden;box-shadow:0 18px 44px #000b;background:#0b0c0e}
 .bar{height:54px;display:flex;align-items:center;gap:14px;padding:0 24px;font:900 22px Inter;text-transform:uppercase;white-space:nowrap}
@@ -28,7 +30,7 @@ body>*{position:absolute}
 .paper p{font:800 38px/49px Playfair}.paper small{font:15px Mono;color:#777;display:block;margin-top:10px}
 .paper mark{color:inherit;background:linear-gradient(var(--mark),var(--mark)) no-repeat 0 0/var(--w,0%) 100%}
 .stat{left:140px;width:800px;text-align:center;font-size:35px;padding:46px 0;background:radial-gradient(closest-side,#000b,#0007 55%,#0000);text-shadow:0 2px 8px #000}
-.stat strong{display:block;font:900 126px/1.02 Inter;letter-spacing:-5px;color:var(--accent)}
+.stat strong{display:block;font:900 126px/1.02 Inter;letter-spacing:-5px;color:color-mix(in srgb,var(--accent) 88%,#fff)}
 .claims{left:80px;right:80px;top:345px;display:flex;gap:34px}
 .claims div{flex:1;border-radius:14px;padding:16px;text-align:center;font-size:36px;background:#1f6fe0;box-shadow:0 8px 22px #0009}
 .claims div+div{background:#c4001f}.claims small{display:block;font-size:26px}
@@ -46,7 +48,7 @@ body>*{position:absolute}
 <canvas id="gl"></canvas>
 <div id="shade"></div><div id="labels" style="inset:0"></div><div id="cards" style="inset:0"></div>
 <div id="hook"></div><div id="clock"></div><div id="cap"></div><div id="prog"></div><div id="bug"></div>
-<div id="kicker">FOLLOW</div><div id="follow"><b></b></div>
+<div id="date"><b></b></div><div id="kicker">FOLLOW</div><div id="follow"><b></b></div>
 <svg id="hand" viewBox="0 0 48 56"><path d="M17 4c3 0 5 2 5 5v14l2-1c2-1 4 0 5 2 2-1 5 0 5 2 3-1 6 1 6 4v10c0 9-5 14-13 14-7 0-10-3-13-8L5 33c-2-4 2-7 5-4l2 3V9c0-3 2-5 5-5z" fill="#fff" stroke="#111" stroke-width="2.5"/></svg>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
 <script type="module" src="/engine/main.js"></script>

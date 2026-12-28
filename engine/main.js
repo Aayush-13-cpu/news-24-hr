@@ -239,7 +239,8 @@ stories.forEach((s, i) => {
 });
 // The opening turns past the other stories and ends at the first one.
 const others = stories.slice(1).reduce((sum, s) => sum + wrap(s.beats[0].cam.lon - beats[0].cam.lon), 0) / Math.max(1, stories.length - 1);
-const globeSpin = (t) => ({ ...GLOBE_VIEW, lat: 20, lon: beats[0].cam.lon + Math.sign(others || 1) * clamp(Math.abs(others) + 35, 80, 150) * (1 - inOut(step(t, -0.45, first.start + 0.1))) });
+const INTRO = plan.intro;
+const globeSpin = (t) => ({ ...GLOBE_VIEW, dist: lerp(15, GLOBE_VIEW.dist, out(step(t, 0, INTRO))), y: lerp(0.565, 0.5, inOut(step(t, INTRO - 0.5, 0.8))), lat: 20, lon: beats[0].cam.lon + Math.sign(others || 1) * clamp(Math.abs(others) + 35, 80, 150) * (1 - inOut(step(t, -0.45, first.start + 0.1))) });
 const openAt = first.start - 0.75;
 const outroView = { ...GLOBE_VIEW, dist: 5.9, y: 0.565, lat: 16, lon: last.beats.at(-1).cam.lon - 12 };
 function cameraAt(t) {
@@ -277,7 +278,7 @@ for (const s of stories) for (const b of s.beats) for (const [i, p] of b.props.e
     const strike = p.type === 'strike';
     items.push({ start: p.at, end, trail: new Trail(arc([p.from, p.to], strike ? 0.45 : 0.18), strike ? '#ff4040' : '#ffffff', strike ? 9 : 6, !strike), strike });
     if (strike) items.push({ start: p.at + 0.75, end, size: size * 1.25, prop: makeProp('explosion', { seed: i + 1 }), pos: p.to });
-  } else items.push({ start: p.at, end, size, prop: makeProp(p.type, { seed: i * 7 + s.beats.indexOf(b) + 3, count: p.count, heading: -(p.heading ?? 0), color: theme.accent }), pos: p.pos });
+  } else items.push({ start: p.at, end, size, dist: dist(b.cam.span), prop: makeProp(p.type, { seed: i * 7 + s.beats.indexOf(b) + 3, count: p.count, heading: -(p.heading ?? 0), color: theme.accent }), pos: p.pos });
 }
 for (const it of items) if (it.prop) {
   const up = vec(...it.pos), north = new THREE.Vector3(0, 1, 0).addScaledVector(up, -up.y).normalize();
@@ -324,16 +325,17 @@ const words = (parent, list, t, lift) => {
 };
 $('prog').innerHTML = stories.map(() => '<div><i></i></div>').join('');
 $('bug').textContent = theme.bug ?? '';
+$('date').firstElementChild.textContent = plan.date;
 
 async function overlay(t) {
   const loading = [];
   const hookOn = 1 - step(t, first.start - 0.45, 0.3), outro = t >= plan.outro.start - 0.5;
-  $('hook').style.opacity = $('clock').style.opacity = hookOn;
+  $('hook').style.opacity = $('clock').style.opacity = hookOn * step(t, INTRO - 0.15, 0.25);
   if (hookOn) {
     const n = plan.hook.words.length, cut = Math.ceil(n / 2) - (n > 8 ? 1 : 0);
     $('hook').innerHTML = '<div></div><div></div>';
     [plan.hook.words.slice(0, cut), plan.hook.words.slice(cut)].forEach((l, i) => words($('hook').children[i], l.map((w) => ({ ...w, w: w.w.toUpperCase().replace(/\.$/, '') })), t, 26));
-    const left = Math.round(1440 * (1 - step(t, 0.1, plan.hook.end - 0.2)));
+    const left = Math.round(1440 * (1 - step(t, INTRO, plan.hook.end - INTRO)));
     $('clock').textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
   }
   $('shade').style.opacity = step(t, first.start - 0.4, 0.5) * (1 - step(t, plan.outro.start - 0.4, 0.4));
@@ -344,7 +346,7 @@ async function overlay(t) {
     l.e.style.display = k > 0 && p.dot(camera.position) > 1 ? '' : 'none';
     if (k <= 0) continue;
     p.project(camera);
-    l.e.style.left = clamp(((p.x + 1) / 2) * W, 150, W - 150) + 'px'; l.e.style.top = Math.max(((1 - p.y) / 2) * H + (l.dy ?? 0), 345) + (1 - k) * 14 + 'px'; l.e.style.opacity = k;
+    l.e.style.left = clamp(((p.x + 1) / 2) * W, 150, W - 150) + 'px'; l.e.style.top = Math.max(((1 - p.y) / 2) * H + (l.dy ?? 0), 375) + (1 - k) * 14 + 'px'; l.e.style.opacity = k;
   }
   for (const c of cards) {
     const k = shown(t, c.start, c.end, 0.24);
@@ -361,11 +363,13 @@ async function overlay(t) {
   if (theme.chrome) [...$('prog').children].forEach((d, i) => (d.firstChild.style.width = step(t, stories[i].start, stories[i].end - stories[i].start) * 100 + '%'));
   const o = plan.outro.start, a = step(t, o - 0.7, 0.25), click = plan.outro.end + 0.1;
   $('follow').style.opacity = $('hand').style.opacity = a; $('kicker').style.opacity = step(t, o, 0.3);
+  const opening = 1 - step(t, INTRO - 0.4, 0.3), date = back(step(t, 0.75, 0.35)) * opening;
+  $('date').style.opacity = step(t, 0.75, 0.2) * opening; $('date').style.transform = `scale(${0.7 + 0.3 * date})`;
   const done = t > click, press = 1 - 0.09 * Math.sin(Math.PI * step(t, click - 0.12, 0.24)), b = $('follow').firstElementChild;
   b.textContent = done ? '✓ FOLLOWING' : '+ FOLLOW'; b.style.background = done ? '#2b303a' : ''; b.style.color = done ? '#fff' : '';
   b.style.transform = `scale(${press * (0.8 + 0.2 * back(a))})`;
   $('hand').style.transform = `translate(${lerp(90, -10, inOut(step(t, o, 1)))}px,${lerp(110, 10, inOut(step(t, o, 1)))}px) scale(${press})`;
-  const br = out(step(t, o + 0.35, 0.6));
+  const br = out(step(t, o + 0.35, 0.6)) + out(step(t, 0.25, 0.5)) * opening;
   $('brand').style.opacity = br; $('brand').style.transform = `translateY(${(1 - br) * 330}px)`;
   await Promise.all(loading);
 }
@@ -374,14 +378,15 @@ async function overlay(t) {
 window.seek = async (t) => {
   const wide = t < openAt + 0.45 || t > plan.outro.start + 0.1;
   const story = stories.findLast((s, i) => t >= (i ? flights[i - 1].at + FLY * 0.45 : 0)) ?? first;
-  aim(cameraAt(t));
+  const now = cameraAt(t);
+  aim(now);
   const spots = uniforms.spot.value.map((s) => (s.w = 0, s));
   if (wide) {
     uniforms.box.value.set(...GLOBE); uniforms.flag.value = globeFlags.flag; uniforms.id.value = globeFlags.id; uniforms.patchOn.value = 0;
     uniforms.flagsOn.value = t < first.start ? 1 - step(t, openAt, 0.4) : 1;
     allIsos.forEach((iso, i) => {
       const s = stories.findIndex((s) => s.countries.some((c) => c.iso === iso)), c = stories[s].countries.find((c) => c.iso === iso);
-      const at = t < first.start ? 0.1 + ((stories.length - 1 - s) / stories.length) * (openAt - 1.1) : plan.outro.start + 0.1 + s * 0.05;
+      const at = t < first.start ? INTRO - 0.2 + ((stories.length - 1 - s) / stories.length) * (openAt - INTRO - 0.7) : plan.outro.start + 0.1 + s * 0.05;
       spots[i].set(...vec(c.lat, c.lon).toArray(), out(step(t, at, 0.5)) * c.radius * 1.3);
     });
   } else {
@@ -395,7 +400,7 @@ window.seek = async (t) => {
     const age = t - it.start, k = shown(t, it.start, it.end, 0.3);
     if (it.trail) { const h = inOut(step(age, 0, it.strike ? 0.8 : 1.4)); it.trail.set(it.strike ? step(age, 1, 1.6) * 0.96 : 0, h, k); continue; }
     it.prop.object.visible = k > 0;
-    if (k > 0) { const grow = back(step(age, 0, 0.45)) * (1 - step(t, it.end - 0.3, 0.3)); it.prop.object.scale.setScalar(Math.max(1e-4, it.size * grow)); it.prop.update(age, grow); }
+    if (k > 0) { const grow = back(step(age, 0, 0.45)) * (1 - step(t, it.end - 0.3, 0.3)); it.prop.object.scale.setScalar(Math.max(1e-4, it.size * grow * (it.dist ? Math.min(1, now.dist / it.dist) ** 0.7 : 1))); it.prop.update(age, grow); }
   }
   spark.visible = false;
   for (const f of flights) {
@@ -403,7 +408,7 @@ window.seek = async (t) => {
     f.trail.set(t < f.at ? 0 : tail * 0.999, t < f.at ? 0 : h, o);
     if (t > f.at && h - tail > 0.01 && o > 0) { spark.visible = true; spark.position.copy(f.trail.points[Math.round(h * (f.trail.points.length - 1))]); }
   }
-  hookTrail.set(0, t < first.start ? step(t, 0.25, openAt - 0.6) : 0, 1 - step(t, openAt, 0.35));
+  hookTrail.set(0, t < first.start ? step(t, INTRO, openAt - INTRO - 0.3) : 0, 1 - step(t, openAt, 0.35));
   await overlay(t);
   renderer.render(scene, camera);
 };

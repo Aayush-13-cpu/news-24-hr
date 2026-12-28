@@ -1,11 +1,13 @@
 import copy
 import json
 
+import numpy as np
 import pytest
 
 from pipeline.audio import spoken
 from pipeline.build import chunks, when
-from pipeline.clips import fetch_media, from_telegram, from_x
+from pipeline.audio import tidy
+from pipeline.clips import fetch_media, from_bluesky, from_telegram, from_x
 from pipeline.scrape import cluster
 from pipeline.write import convert, numbers, problems
 
@@ -76,3 +78,16 @@ def test_media_only_from_the_two_networks(tmp_path):
     for url in ("https://169.254.169.254/x", "http://video.twimg.com/x", "https://video.twimg.com.evil.org/x"):
         with pytest.raises(ValueError):
             fetch_media(url, tmp_path / "x")
+
+
+def test_words_with_one_start_are_spread_and_silence_is_cut():
+    voice = np.concatenate([np.zeros(2400), np.full(24000, 0.5), np.zeros(9600)]).astype(np.float32)
+    samples, starts = tidy(voice, [0.1, 0.5, 0.5, 0.9])
+    assert len(samples) / 24000 == pytest.approx(1.11, abs=0.02)
+    assert starts == pytest.approx([0.03, 0.43, 0.63, 0.83], abs=0.02)
+
+
+def test_bluesky_posts_without_reposts():
+    post = {"uri": "at://x/app.bsky.feed.post/1", "author": {"handle": "who.int"}, "indexedAt": "2026-12-28T08:00:00.000Z", "record": {"text": "Ebola"}, "embed": {"playlist": "https://video.bsky.app/a/playlist.m3u8"}}
+    (found,) = from_bluesky(json.dumps({"feed": [{"post": post}, {"post": post, "reason": {}}]}))
+    assert found["media"] == [{"kind": "video", "url": "https://video.bsky.app/a/playlist.m3u8"}]

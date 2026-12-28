@@ -23,6 +23,22 @@ def spoken(text: str) -> str:
                     else next((v for k, v in CHANNEL["say"].items() if plain(k) == plain(w)), w) for w in text.split())
 
 
+def tidy(samples: np.ndarray, starts: list[float]) -> tuple[np.ndarray, list[float]]:
+    """Cuts the silence around the voice, so what the film calls the end is the end. Words that share a start get their own."""
+    loud = np.flatnonzero(np.convolve(np.abs(samples), np.ones(240) / 240, "same") > 0.01)
+    a, b = max(0, loud[0] - int(0.03 * RATE)), min(len(samples), loud[-1] + int(0.08 * RATE))
+    samples = samples[a:b].copy()
+    samples[-240:] *= np.linspace(1, 0, len(samples[-240:]))
+    times, i = [max(0.0, t - a / RATE) for t in starts], 0
+    while i < len(times):
+        j = next((k for k in range(i, len(times)) if times[k] > times[i]), len(times))
+        until = times[j] if j < len(times) else len(samples) / RATE
+        for k in range(i + 1, j):
+            times[k] = times[i] + (until - times[i]) * (k - i) / (j - i)
+        i = j
+    return samples, times
+
+
 def speak(text: str) -> tuple[np.ndarray, list[float]]:
     """The samples, and when each word of `text` starts."""
     global _engine
@@ -30,7 +46,7 @@ def speak(text: str) -> tuple[np.ndarray, list[float]]:
     saved = CACHE / "speech" / (hashlib.sha256(f"{CHANNEL['voice']}|{CHANNEL['speed']}|{spoken(text)}".encode()).hexdigest()[:20] + ".npz")
     if saved.exists():
         d = np.load(saved)
-        return d["samples"], d["starts"].tolist()
+        return tidy(d["samples"], d["starts"].tolist())
     if _engine is None:
         from kokoro_onnx import Kokoro
         _engine = Kokoro(*(str(fetch(KOKORO + f, CACHE / "voice" / f, sha)) for f, sha in (MODEL, VOICES)))
@@ -48,7 +64,7 @@ def speak(text: str) -> tuple[np.ndarray, list[float]]:
     samples, times = samples.astype(np.float32), [float(starts[i]) for i in order]
     saved.parent.mkdir(parents=True, exist_ok=True)
     np.savez(saved, samples=samples, starts=times)
-    return samples, times
+    return tidy(samples, times)
 
 
 def _noise(n: int, seed: int) -> np.ndarray:

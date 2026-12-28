@@ -27,5 +27,17 @@
   {"site": "x", "handle": "Bundeskanzler", "name": "German chancellor", "countries": ["DE"]},
   {"site": "x", "handle": "IAEAorg", "name": "IAEA", "countries": []},
   {"site": "x", "handle": "UNICEF", "name": "UNICEF", "countries": []},
-  {"site": "x", "handle": "WFP", "name": "WFP", "countries": []}
+  {"site": "x", "handle": "WFP", "name": "WFP", "countries": []},
+  {"site": "bluesky", "handle": "who.int", "name": "WHO", "countries": []},
+  {"site": "bluesky", "handle": "unicef.org", "name": "UNICEF", "countries": []},
+  {"site": "bluesky", "handle": "unhcr.org", "name": "UNHCR", "countries": []},
+  {"site": "bluesky", "handle": "wfp.org", "name": "WFP", "countries": []},
+  {"site": "bluesky", "handle": "unocha.org", "name": "UN OCHA", "countries": []},
+  {"site": "bluesky", "handle": "ec.europa.eu", "name": "European Commission", "countries": []},
+  {"site": "bluesky", "handle": "europarl.europa.eu", "name": "European Parliament", "countries": []},
+  {"site": "bluesky", "handle": "icrc.org", "name": "ICRC", "countries": []},
+  {"site": "bluesky", "handle": "msf.org", "name": "MSF", "countries": []},
+  {"site": "bluesky", "handle": "unrwa.org", "name": "UNRWA", "countries": []},
+  {"site": "bluesky", "handle": "esa.int", "name": "ESA", "countries": []},
+  {"site": "bluesky", "handle": "whitehouse-47.bsky.social", "name": "White House", "countries": ["US"]}
 ]

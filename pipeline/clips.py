@@ -1,4 +1,4 @@
-"""Fresh videos and pictures from the X and Telegram accounts in accounts.json, for the card under the map.
+"""Fresh videos and pictures from the X, Telegram and Bluesky accounts in accounts.json, for the card under the map.
 
 The list holds accounts that publish their own material. Reposts are skipped: nobody can tell who filmed them, or when.
 """
@@ -19,7 +19,8 @@ from .common import ROOT, http
 
 HOURS, SECONDS, FPS = 48, 8, 30
 MAX_BYTES = 80_000_000
-HOSTS = re.compile(r"(^|\.)(twimg\.com|telesco\.pe|telegram-cdn\.org|cdn-telegram\.org)$")
+HOSTS = re.compile(r"(^|\.)(twimg\.com|telesco\.pe|telegram-cdn\.org|cdn-telegram\.org|bsky\.app)$")
+SITES = {"x": "X", "telegram": "Telegram", "bluesky": "Bluesky"}
 BROWSER = {"User-Agent": "Mozilla/5.0 (compatible; news-short-bot/1.0)"}
 
 
@@ -56,10 +57,26 @@ def from_telegram(page: str) -> list[dict]:
     return out
 
 
+def from_bluesky(page: str) -> list[dict]:
+    out = []
+    for item in json.loads(page)["feed"]:
+        p = item["post"]
+        if "reason" in item:
+            continue
+        e = p.get("embed", {})
+        e = e.get("media", e)
+        media = [{"kind": "photo", "url": i["fullsize"]} for i in e.get("images", [])]
+        if "playlist" in e:
+            media.append({"kind": "video", "url": e["playlist"]})
+        out.append({"url": f"https://bsky.app/profile/{p['author']['handle']}/post/{p['uri'].split('/')[-1]}", "time": p["indexedAt"].replace("Z", "+00:00"), "text": p["record"].get("text", ""), "media": media})
+    return out
+
+
 def posts() -> list[dict]:
     """Everything with a video or photo that the accounts posted lately, newest first."""
     def read(a: dict) -> list[dict] | None:
-        url, parse = {"x": ("https://syndication.twitter.com/srv/timeline-profile/screen-name/", from_x), "telegram": ("https://t.me/s/", from_telegram)}[a["site"]]
+        url, parse = {"x": ("https://syndication.twitter.com/srv/timeline-profile/screen-name/", from_x), "telegram": ("https://t.me/s/", from_telegram),
+                      "bluesky": ("https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?filter=posts_with_media&limit=40&actor=", from_bluesky)}[a["site"]]
         try:
             r = http.get(url + a["handle"], headers=BROWSER, timeout=25)
             if r.status_code == 429:
@@ -83,14 +100,17 @@ def posts() -> list[dict]:
 
     since = datetime.now(UTC) - timedelta(hours=HOURS)
     accounts = json.loads((ROOT / "accounts.json").read_text())
-    with ThreadPoolExecutor(2) as pool:
-        found = [p for ps in pool.map(one_by_one, [[a for a in accounts if a["site"] == site] for site in ("x", "telegram")]) for p in ps]
+    with ThreadPoolExecutor(3) as pool:
+        found = [p for ps in pool.map(one_by_one, [[a for a in accounts if a["site"] == site] for site in SITES]) for p in ps]
     return sorted((p for p in found if datetime.fromisoformat(p["time"]) > since), key=lambda p: p["time"], reverse=True)
 
 
 def fetch_media(url: str, dest: Path) -> None:
     if urlsplit(url).scheme != "https" or not HOSTS.search(urlsplit(url).hostname or ""):
         raise ValueError(f"unexpected media host in {url[:80]}")
+    if url.endswith(".m3u8"):  # Bluesky serves its videos in pieces
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "https,tls,tcp,crypto", "-t", "20", "-i", url, "-c", "copy", "-f", "matroska", str(dest)], check=True, timeout=90)
+        return
     size = 0
     with http.get(url, headers=BROWSER, timeout=60, stream=True) as r, dest.open("wb") as f:
         r.raise_for_status()
@@ -135,8 +155,8 @@ def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
             raw.unlink(missing_ok=True)
         if count:
             day = datetime.fromisoformat(p["time"]).strftime("%d %b").upper()
-            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p["title"], "credit": f"{p['name']} / {'X' if p['site'] == 'x' else 'TELEGRAM'} · {day}".upper(),
-                        "full_credit": f"{p['name']} on {'X' if p['site'] == 'x' else 'Telegram'}, {day}", "page": p["url"]})
+            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p["title"], "credit": f"{p['name']} / {SITES[p['site']]} · {day}".upper(),
+                        "full_credit": f"{p['name']} on {SITES[p['site']]}, {day}", "page": p["url"]})
     return out
 
 

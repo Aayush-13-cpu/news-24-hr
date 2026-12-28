@@ -18,7 +18,8 @@ from .media import photos
 
 EARTH = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x21600x10800.jpg"
 SPAN = {"city": 9, "region": 18, "country": 0, "wide": 50}
-PAUSE, STORY_PAUSE = 0.2, 0.62
+PAUSE, STORY_PAUSE = 0.34, 0.9
+INTRO = 1.9
 SOUNDS = {"explosion": "boom", "missile": "launch", "strike": "launch", "rocket": "launch", "drone": "launch", "jet": "whoosh", "ring": "ping", "quake": "boom"}
 
 
@@ -59,7 +60,7 @@ def chunks(words: list[dict], end: float) -> list[dict]:
         size = len(" ".join(x["w"] for x in line))
         after = len(words[i + 1]["w"]) if i + 1 < len(words) else 99
         if i + 1 == len(words) or re.search(r"[.,:;?!]$", w["w"]) or len(line) == 4 or size + 1 + after > 20:
-            out.append({"start": line[0]["t"], "words": line, "end": words[i + 1]["t"] - 0.05 if i + 1 < len(words) else end + 0.25})
+            out.append({"start": line[0]["t"], "words": line, "end": words[i + 1]["t"] - 0.05 if i + 1 < len(words) else end + 0.1})
             line = []
     for c in out:
         c["words"] = [w | {"w": w["w"].rstrip(".,:;")} for w in c["words"]]
@@ -84,7 +85,7 @@ def build(script: dict, theme: str) -> dict:
     (WORK / "flags").mkdir(parents=True, exist_ok=True)
     fetch(EARTH, CACHE / "earth.jpg")
     voice, sounds, captions, credits = [], [], [], []
-    clock = 0.15
+    clock = INTRO
 
     def say(text: str, red: list[str] = ()) -> dict:
         nonlocal clock
@@ -96,8 +97,9 @@ def build(script: dict, theme: str) -> dict:
         return {"start": start, "end": clock, "words": words}
 
     hook = say(CHANNEL["hook"], ["24", "hours"])
-    sounds += [(0.2 + 0.19 * i, "tick") for i in range(12)] + [(0.0, "whoosh"), (hook["end"] - 0.2, "thump")]
-    clock += 0.7
+    sounds += [(0.0, "whoosh"), (0.5, "boom"), (INTRO - 0.55, "whoosh"), (hook["end"] - 0.1, "thump")]
+    sounds += [(INTRO + 0.05 + 0.19 * i, "tick") for i in range(int((hook["end"] - INTRO) / 0.19))]
+    clock += 0.95
     stories = []
     for n, s in enumerate(script["stories"]):
         isos = s["countries"][:3]
@@ -127,7 +129,7 @@ def build(script: dict, theme: str) -> dict:
                     c = countries()[iso]
                     if angle((c["lat"], c["lon"]), (cam["lat"], cam["lon"])) < cam["span"] * 0.42 or place["country"]:
                         labels.append({"text": name.upper(), "lat": c["lat"], "lon": c["lon"], "at": seen[iso] + 0.2,
-                                       "dy": 170 if b.get("claims") else -115 if b.get("props") and country(iso, 0)["radius"] < cam["span"] * 0.4 else 0})
+                                       "dy": 170 if b.get("claims") else -125 if b.get("props") else 0})
             if not place["country"]:
                 labels = [x for x in labels if angle((x["lat"], x["lon"]), (cam["lat"], cam["lon"])) > cam["span"] * 0.14]
                 labels.append({"text": place["name"].upper(), "lat": place["lat"], "lon": place["lon"], "at": when(b["focus"], b["words"], start + 0.5), "dy": 105})
@@ -147,7 +149,7 @@ def build(script: dict, theme: str) -> dict:
                 if p["type"] == "strike":
                     sounds.append((item["at"] + 0.75, "boom"))
                 props.append(item)
-            cards, free = [], [start + 0.3, stop - 0.05]
+            cards, free = [], [start + (0.02 if i else 0.3), stop + (0.12 if i + 1 < len(beats) else -0.05)]
             if st := b.get("stat"):
                 at = max(start + 0.2, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.3) - 0.15)
                 until = stop - 0.05 if stop - at < 3.6 else at + 2.5
@@ -187,7 +189,7 @@ def build(script: dict, theme: str) -> dict:
     if not earth.exists():
         crop([-180, -90, 180, 90], earth, 8192)
     audio.mix(voice, sounds, seconds, WORK / "audio.wav")
-    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "hook": hook, "outro": outro, "captions": captions, "stories": stories}
+    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories}
     (WORK / "plan.json").write_text(json.dumps(plan))
     sources = [f"- {s['headline']} ({s['source']}) {s['url']}" for s in script["stories"]]
     (WORK / "description.md").write_text("\n".join([f"{CHANNEL['name']}, {script['date']}", "", "Sources:", *sources, "", "Pictures:", *(f"- {c}" for c in credits), "",

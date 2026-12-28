@@ -19,7 +19,7 @@ jobs:
           t = time.time(); found = posts()
           print(len(found), "posts in", round(time.time() - t), "s", Counter((p["site"], p["name"], p["media"][0]["kind"]) for p in found))
           pathlib.Path("out/posts.json").write_text(json.dumps(found, ensure_ascii=False, indent=1))
-          for site in ("x", "telegram"):
+          for site in ("bluesky", "telegram"):
               for kind in ("video", "photo"):
                   t = time.time(); want = [p | {"title": p["name"]} for p in found if p["site"] == site and p["media"][0]["kind"] == kind][:3]
                   got = clips(want, pathlib.Path(f"out/{site}_{kind}"), 0)
