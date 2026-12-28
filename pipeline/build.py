@@ -1,0 +1,201 @@
+"""Story file -> work/: voice, timings, map crops, flags, photos and plan.json, which is all the renderer reads.
+
+python -m pipeline.build stories/x.json [--theme reference]
+"""
+import argparse
+import json
+import math
+import re
+from datetime import date
+from pathlib import Path
+
+from PIL import Image
+
+from . import audio
+from .common import CACHE, CHANNEL, WORK, capital, countries, fetch, locate, plain
+from .media import photos
+
+EARTH = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x21600x10800.jpg"
+SPAN = {"city": 9, "region": 18, "country": 0, "wide": 50}
+PAUSE, STORY_PAUSE = 0.2, 0.62
+SOUNDS = {"explosion": "boom", "missile": "launch", "strike": "launch", "rocket": "launch", "drone": "launch", "jet": "whoosh", "ring": "ping", "quake": "boom"}
+
+
+def mainland(iso: str) -> list:
+    return max((p[0] for p in countries()[iso]["polys"]), key=lambda r: (max(x for x, _ in r) - min(x for x, _ in r)) * (max(y for _, y in r) - min(y for _, y in r)))
+
+
+def angle(a: tuple, b: tuple) -> float:
+    la, lb, d = math.radians(a[0]), math.radians(b[0]), math.radians(a[1] - b[1])
+    return math.degrees(math.acos(max(-1, min(1, math.sin(la) * math.sin(lb) + math.cos(la) * math.cos(lb) * math.cos(d)))))
+
+
+def country(iso: str, at: float) -> dict:
+    c = countries()[iso]
+    return {"iso": iso, "lat": c["lat"], "lon": c["lon"], "at": at, "radius": min(75, max(angle((c["lat"], c["lon"]), (y, x)) for x, y in mainland(iso)))}
+
+
+def span_of(place: dict, zoom: str) -> float:
+    if SPAN[zoom] or not place["country"]:
+        return SPAN[zoom] or 18
+    ring = mainland(place["iso"])
+    wide = (max(x for x, _ in ring) - min(x for x, _ in ring)) * math.cos(math.radians(place["lat"]))
+    tall = max(y for _, y in ring) - min(y for _, y in ring)
+    return min(48, max(7, 1.5 * wide, 1.7 * tall))
+
+
+def when(word: str | None, words: list[dict], default: float) -> float:
+    """The moment a word is said."""
+    key = plain(word or "").split(" ")[0]
+    return next((w["t"] for w in words if key and plain(w["w"]).startswith(key)), default)
+
+
+def chunks(words: list[dict], end: float) -> list[dict]:
+    """Groups of up to four words, like the reference: break at punctuation, at a pause, or when the line gets long."""
+    out, line = [], []
+    for i, w in enumerate(words):
+        line.append(w)
+        size = len(" ".join(x["w"] for x in line))
+        after = len(words[i + 1]["w"]) if i + 1 < len(words) else 99
+        if i + 1 == len(words) or re.search(r"[.,:;?!]$", w["w"]) or len(line) == 4 or size + 1 + after > 20:
+            out.append({"start": line[0]["t"], "words": line, "end": words[i + 1]["t"] - 0.05 if i + 1 < len(words) else end + 0.25})
+            line = []
+    for c in out:
+        c["words"] = [w | {"w": w["w"].rstrip(".,:;")} for w in c["words"]]
+    return out
+
+
+def crop(box: list[float], dest: Path, limit: int = 3840) -> None:
+    earth = Image.open(CACHE / "earth.jpg")
+    k = earth.width / 360
+    left, top, w, h = round((box[0] + 180) * k), round((90 - box[3]) * k), round((box[2] - box[0]) * k), round((box[3] - box[1]) * k)
+    left %= earth.width
+    out = Image.new("RGB", (w, h))
+    for shift in (0, earth.width):
+        part = earth.crop((max(0, left - shift), top, min(earth.width, left - shift + w), top + h)) if left - shift + w > 0 else None
+        if part and part.width > 0:
+            out.paste(part, (max(0, shift - left), 0))
+    out.thumbnail((limit, limit))
+    out.save(dest, quality=93)
+
+
+def build(script: dict, theme: str) -> dict:
+    (WORK / "flags").mkdir(parents=True, exist_ok=True)
+    fetch(EARTH, CACHE / "earth.jpg")
+    voice, sounds, captions, credits = [], [], [], []
+    clock = 0.15
+
+    def say(text: str, red: list[str] = ()) -> dict:
+        nonlocal clock
+        samples, starts = audio.speak(text)
+        voice.append((clock, samples))
+        hot = {k for r in red for k in plain(r).split()}
+        words = [{"w": w, "t": round(clock + s, 3), "em": bool(re.search(r"\d", w)) and False or plain(re.sub(r"['’]s\b", "", w)) in hot} for w, s in zip(text.split(), starts)]
+        start, clock = clock, clock + len(samples) / audio.RATE
+        return {"start": start, "end": clock, "words": words}
+
+    hook = say(CHANNEL["hook"], ["24", "hours"])
+    sounds += [(0.2 + 0.19 * i, "tick") for i in range(12)] + [(0.0, "whoosh"), (hook["end"] - 0.2, "thump")]
+    clock += 0.7
+    stories = []
+    for n, s in enumerate(script["stories"]):
+        isos = s["countries"][:3]
+        begin, beats = clock, []
+        if n:
+            sounds += [(begin - 0.85, "whoosh"), (begin + 0.2, "thump")]
+        pictures = photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"])
+        credits += [f"{p['title']}: {p['full_credit']} {p['page']}" for p in pictures]
+        for i, b in enumerate(s["beats"]):
+            red = [*b.get("red", []), *(w for iso in isos for w in [countries()[iso]["name"]])]
+            beats.append(b | say(b["text"], red))
+            captions += chunks(beats[-1]["words"], beats[-1]["end"])
+            clock += STORY_PAUSE if i == len(s["beats"]) - 1 else PAUSE
+        end, seen, out = beats[-1]["end"] + 0.05, {}, []
+        for i, b in enumerate(beats):
+            start, stop = b["start"], beats[i + 1]["start"] if i + 1 < len(beats) else end
+            place = locate(b["focus"], isos) or locate(isos[0])
+            cam = {"lat": place["lat"], "lon": place["lon"], "span": b.get("span") or span_of(place, b.get("zoom", "country"))}
+            labels = []
+            for iso in isos:
+                name = countries()[iso]["name"]
+                said = any(plain(name).split()[0] == plain(re.sub(r"['’]s\b", "", w["w"])) for w in b["words"])
+                if iso not in seen and (said or iso == place["iso"] or iso == isos[0] or i == len(beats) - 1):
+                    seen[iso] = max(start - 0.15, when(name, b["words"], start) - 0.2) if i or iso != isos[0] else start - 0.25
+                    c = countries()[iso]
+                    if angle((c["lat"], c["lon"]), (cam["lat"], cam["lon"])) < cam["span"] * 0.42 or place["country"]:
+                        labels.append({"text": name.upper(), "lat": c["lat"], "lon": c["lon"], "at": seen[iso] + 0.2,
+                                       "dy": 170 if b.get("claims") else -115 if b.get("props") and country(iso, 0)["radius"] < cam["span"] * 0.4 else 0})
+            if not place["country"]:
+                labels = [x for x in labels if angle((x["lat"], x["lon"]), (cam["lat"], cam["lon"])) > cam["span"] * 0.14]
+                labels.append({"text": place["name"].upper(), "lat": place["lat"], "lon": place["lon"], "at": when(b["focus"], b["words"], start + 0.5), "dy": 105})
+            props = []
+            for p in b.get("props", []):
+                spot = locate(p.get("place") or b["focus"], isos) or place
+                item = {k: p[k] for k in ("type", "count", "heading", "size", "keep") if k in p}
+                item |= {"at": max(start + 0.35, when(p.get("on"), b["words"], start + 0.5) - 0.1)}
+                item["pos"] = [spot["lat"] + p.get("dlat", 0), spot["lon"] + p.get("dlon", 0)]
+                if p["type"] in ("route", "strike"):
+                    source = locate(p.get("from", ""), isos) or locate(isos[-1])
+                    if angle((source["lat"], source["lon"]), item["pos"]) < 0.3:
+                        continue
+                    item |= {"from": [source["lat"], source["lon"]], "to": item["pos"]}
+                if sound := SOUNDS.get(p["type"]):
+                    sounds.append((item["at"], sound))
+                if p["type"] == "strike":
+                    sounds.append((item["at"] + 0.75, "boom"))
+                props.append(item)
+            cards, free = [], [start + 0.3, stop - 0.05]
+            if st := b.get("stat"):
+                at = max(start + 0.2, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.3) - 0.15)
+                until = stop - 0.05 if stop - at < 3.6 else at + 2.5
+                cards.append({"kind": "stat", "pre": "", "post": ""} | st | {"start": at, "end": until})
+                sounds.append((at, "count"))
+                free = [until, stop - 0.05] if stop - until > 1.3 else [free[0], at] if at - free[0] > 1.3 else None
+            if b.get("claims"):
+                cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
+            if free and pictures:
+                pic = pictures[i % len(pictures)]
+                cards.append({"kind": "photo", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]})
+                sounds.append((free[0], "pop"))
+            if b.get("headline") and len(s["headline"]) <= 95 and not (cards and cards[0]["kind"] in ("stat", "claims")):
+                cards.append({"kind": "headline", "source": s["source"], "date": script["date"], "text": s["headline"], "above": bool(pictures), "start": start + 0.45, "end": stop - 0.05})
+            out.append({"start": start, "end": stop, "cam": cam, "labels": labels, "props": props, "cards": cards})
+        for iso in isos:
+            seen.setdefault(iso, begin)
+        cam = out[0]["cam"]
+        mid = (cam["lat"], cam["lon"])
+        half = min(34, max(21, *(b["cam"]["span"] * 1.25 + angle(mid, (b["cam"]["lat"], b["cam"]["lon"])) for b in out)))
+        wide = min(60, half / math.cos(math.radians(min(70, abs(mid[0])))))
+        south, north = max(-89.9, mid[0] - half * 1.1), min(89.9, mid[0] + half * 1.1)
+        box = [round(v, 3) for v in (mid[1] - wide, south, mid[1] + wide, north)]
+        crop(box, WORK / f"patch{n}.jpg")
+        stories.append({"start": begin, "end": end, "countries": [country(iso, seen[iso]) for iso in isos], "patch": {"src": f"/work/patch{n}.jpg", "box": box}, "beats": out})
+    outro = say(CHANNEL["outro"])
+    sounds += [(outro["start"] - 0.5, "whoosh"), (outro["end"] + 0.1, "pop")]
+    seconds = round(clock + 1.3, 2)
+    for iso in {c["iso"] for s in stories for c in s["countries"]}:
+        fetch(f"https://flagcdn.com/w1280/{iso.lower()}.png", WORK / "flags" / f"{iso}.png")
+    (WORK / "countries.json").write_text(json.dumps({iso: c["polys"] for iso, c in countries().items()}))
+    earth = WORK / "earth.jpg"
+    if not earth.exists():
+        crop([-180, -90, 180, 90], earth, 8192)
+    audio.mix(voice, sounds, seconds, WORK / "audio.wav")
+    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "hook": hook, "outro": outro, "captions": captions, "stories": stories}
+    (WORK / "plan.json").write_text(json.dumps(plan))
+    sources = [f"- {s['headline']} ({s['source']}) {s['url']}" for s in script["stories"]]
+    (WORK / "description.md").write_text("\n".join([f"{CHANNEL['name']}, {script['date']}", "", "Sources:", *sources, "", "Pictures:", *(f"- {c}" for c in credits), "",
+        "Map: NASA Blue Marble, Natural Earth. Voice: Kokoro (synthetic). Pictures are file photos unless the title says otherwise."]))
+    return plan
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser()
+    args.add_argument("script", type=Path)
+    args.add_argument("--theme", default=CHANNEL["theme"], choices=CHANNEL["themes"])
+    a = args.parse_args()
+    data = json.loads(a.script.read_text())
+    data.setdefault("date", date.today().strftime("%d %b %Y").upper())
+    data["used"] = set()
+    Image.MAX_IMAGE_PIXELS = None
+    plan = build(data, a.theme)
+    print(f"{plan['duration']} s, {len(plan['stories'])} stories")

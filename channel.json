@@ -1,0 +1,14 @@
+{
+  "name": "24 Hour World News",
+  "timezone": "UTC",
+  "voice": "am_michael",
+  "speed": 1.12,
+  "hook": "This is what happened in the last 24 hours.",
+  "outro": "Follow 24 Hour World News for more.",
+  "say": {"Saicic": "Sigh-chitch", "Yaounde": "Yah-oon-day", "Zelenskyy": "Zelensky", "Kyiv": "Keev"},
+  "themes": {
+    "reference": {"brand": ["24 HOUR", "WORLD NEWS"], "accent": "#e8112d", "on": "#ffffff", "mark": "#f5a9ba", "chrome": false},
+    "channel": {"brand": ["24 HOUR", "WORLD NEWS"], "accent": "#ffc400", "on": "#111111", "mark": "#ffe27a", "chrome": true, "bug": "24H WORLD NEWS"}
+  },
+  "theme": "channel"
+}
