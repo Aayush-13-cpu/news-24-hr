@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import tarfile
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -252,12 +253,12 @@ fits: true if a viewer would find that it belongs to this story."""
 
 def looks_right(post: dict, told: str) -> bool:
     """The text of a post can promise anything, so the model has to see the pictures too."""
-    folder = WORK / "look"
-    if not (got := clips([post], folder, 0)):
-        return False
     strip = Image.new("RGB", (1344, 251))
-    for i in range(3):
-        strip.paste(Image.open(folder / "0_0" / f"{1 + (got[0]['frames'] - 1) * i // 2:04d}.jpg").resize((448, 251)), (448 * i, 0))
+    with tempfile.TemporaryDirectory() as folder:
+        if not (got := clips([post], Path(folder), 0)):
+            return False
+        for i in range(3):
+            strip.paste(Image.open(Path(folder) / "0_0" / f"{1 + (got[0]['frames'] - 1) * i // 2:04d}.jpg").resize((448, 251)), (448 * i, 0))
     data = io.BytesIO()
     strip.save(data, "JPEG", quality=88)
     try:
