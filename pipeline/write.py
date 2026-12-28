@@ -2,6 +2,8 @@
 
 The model is small, so code checks its work: each number and name has to be in the articles, each place on the map.
 """
+import base64
+import io
 import json
 import os
 import re
@@ -12,12 +14,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
+from PIL import Image
 
-from .clips import posts, search
+from .clips import clips, posts, search
 from .common import CACHE, ROOT, WORK, countries, fetch, locate, plain
 
 RUNTIME = ("https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz", "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b")
 MODEL = ("https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810/Qwen3.5-9B-Q4_K_M.gguf", "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8")
+EYES = ("https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810/mmproj-F16.gguf", "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f")
 PORT, WANTED, LEAST = 8099, 7, 4
 PROPS = {
     "none": "nothing fits", "explosion": "a blast or bombing", "strike": "a missile or air attack from one country on another place", "jet": "fighter jets", "drone": "drones",
@@ -44,12 +48,13 @@ def big_file(url: str, dest: Path, sha: str) -> Path:
 def start() -> subprocess.Popen:
     archive = fetch(RUNTIME[0], CACHE / "llm" / "llama.tar.gz", RUNTIME[1])
     model = big_file(MODEL[0], CACHE / "llm" / "model.gguf", MODEL[1])
+    eyes = big_file(EYES[0], CACHE / "llm" / "eyes.gguf", EYES[1])
     if not (found := list(archive.parent.glob("*/llama-server"))):
         with tarfile.open(archive) as tar:
             tar.extractall(archive.parent, filter="data")
         found = list(archive.parent.glob("*/llama-server"))
     WORK.mkdir(exist_ok=True)
-    server = subprocess.Popen([str(found[0]), "--model", str(model), "--host", "127.0.0.1", "--port", str(PORT), "--ctx-size", "12288", "--parallel", "1", "--reasoning", "off", "--offline"],
+    server = subprocess.Popen([str(found[0]), "--model", str(model), "--mmproj", str(eyes), "--host", "127.0.0.1", "--port", str(PORT), "--ctx-size", "12288", "--parallel", "1", "--reasoning", "off", "--offline"],
                               stdout=(WORK / "llama.log").open("w"), stderr=subprocess.STDOUT)
     for _ in range(300):
         if server.poll() is not None:
@@ -64,9 +69,10 @@ def start() -> subprocess.Popen:
     raise RuntimeError((WORK / "llama.log").read_text()[-1500:])
 
 
-def ask(prompt: str, schema: dict, tokens: int, seed: int = 1) -> dict:
+def ask(prompt: str, schema: dict, tokens: int, seed: int = 1, image: str = "") -> dict:
+    content = [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": prompt}] if image else prompt
     r = requests.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", timeout=1500, json={
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], "temperature": 0.35, "seed": seed, "max_tokens": tokens,
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}], "temperature": 0.35, "seed": seed, "max_tokens": tokens,
         "response_format": {"type": "json_schema", "json_schema": {"schema": schema}}})
     r.raise_for_status()
     return json.loads(r.json()["choices"][0]["message"]["content"])
@@ -213,7 +219,7 @@ These are recent social media posts. Each has a video or a photo:
 {posts}
 
 Pick the posts whose picture very likely shows this same event, its place or the people in it. The posts can be in any language.
-A post about another event in the same country does not fit. Leave out text cards, greetings, studio talk, jokes, opinion and anything that shows dead or wounded people. Footage from the scene is best. An empty list is a good answer. At most 3, the best first.
+A post about another event in the same country does not fit. Leave out text cards, greetings, studio talk, jokes, opinion and anything that shows dead or wounded people. Footage from the scene is best. An empty list is a good answer. At most 5, the best first.
 title: 1 to 4 English words that say what the picture shows, without claiming more than the post says."""
 
 
@@ -223,8 +229,45 @@ def pick(story: dict, found: list[dict]) -> list[dict]:
         return []
     listed = "\n".join(f"{i}. [{p['name']}, {p['media'][0]['kind']}, {p['time'][:16]}] <source>{p['text'][:280]}</source>" for i, p in enumerate(near))
     told = story["headline"] + "\n" + " ".join(b["text"] for b in story["beats"])
-    picks = ask(PICK.format(story=told, posts=listed), obj(picks={"type": "array", "maxItems": 3, "items": obj(post={"type": "integer", "minimum": 0, "maximum": len(near) - 1}, title=text(32))}), 200)["picks"]
-    return [near[k["post"]] | {"title": k["title"]} for k in {k["post"]: k for k in picks}.values()]
+    picks = ask(PICK.format(story=told, posts=listed), obj(picks={"type": "array", "maxItems": 5, "items": obj(post={"type": "integer", "minimum": 0, "maximum": len(near) - 1}, title=text(32))}), 200)["picks"]
+    out = []
+    for k in {k["post"]: k for k in picks}.values():
+        post = near[k["post"]] | {"title": k["title"]}
+        if len(out) < 3 and looks_right(post, told):
+            out.append(post)
+    return out
+
+
+KINDS = ["real footage or photo", "person talking to the camera or in a studio", "text card, graphic, map or screenshot", "AI picture, drawing or game", "nothing to see"]
+LOOK = """The picture shows three moments of a social media post, side by side. The post says:
+<source>{text}</source>
+
+It would illustrate this news story: {story}
+
+seen: what is really in the picture, in a few words.
+kind: what sort of picture it is. Smooth, perfect, painted-looking scenes with big news lettering are usually AI pictures or graphics.
+graphic: true if dead, bleeding or badly hurt people can be seen.
+fits: true if a viewer would find that it belongs to this story."""
+
+
+def looks_right(post: dict, told: str) -> bool:
+    """The text of a post can promise anything, so the model has to see the pictures too."""
+    folder = WORK / "look"
+    if not (got := clips([post], folder, 0)):
+        return False
+    strip = Image.new("RGB", (1344, 251))
+    for i in range(3):
+        strip.paste(Image.open(folder / "0_0" / f"{1 + (got[0]['frames'] - 1) * i // 2:04d}.jpg").resize((448, 251)), (448 * i, 0))
+    data = io.BytesIO()
+    strip.save(data, "JPEG", quality=88)
+    try:
+        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), kind={"enum": KINDS}, graphic={"type": "boolean"}, fits={"type": "boolean"}), 160,
+                image="data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode())
+    except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
+        print("  not looked at, so not used:", post["url"], str(e)[:100])
+        return False
+    print("  look:", post["url"], v)
+    return v["kind"] == KINDS[0] and v["fits"] and not v["graphic"]
 
 
 def choose(groups: list[dict]) -> list[int]:
