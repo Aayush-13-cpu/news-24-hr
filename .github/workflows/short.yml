@@ -18,6 +18,7 @@ concurrency:
 
 env:
   PARTS: 16
+  PYTHONUNBUFFERED: 1
 
 jobs:
   prepare:

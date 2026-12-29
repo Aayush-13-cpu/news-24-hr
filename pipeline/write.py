@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -109,7 +110,9 @@ Rules for the story:
 - Each sentence follows from the one before and adds something new. Never repeat a fact, and never say that something "matters", "raises questions" or "remains to be seen".
 - Short, strong verbs in the active voice. Plain, neutral English. Present perfect for what just happened ("Turkey has closed..."). No hype, no opinion, no question.
 - An example of the rhythm: "Romania has closed two border crossings after a flood. Police are sending drivers to a third one and ask them to delay trips. Engineers inspect the damaged bridges tomorrow before anyone decides on opening them again."
-- Use only facts from the sources. Claims need the person or group who makes them ("The army says..."). Copy names and numbers exactly, numbers as digits.
+- The sources are listed newest first. Where they differ, the first one is right.
+- Use only facts from the sources. Give people exactly the job the sources give them. If someone answers a claim or denies it, say so.
+- Claims need the person or group who makes them ("The army says..."). Copy names and numbers exactly, numbers as digits.
 - Write for the ear: no brackets, no abbreviations that have to be spelled out, no quotes longer than 4 words.
 
 Fields:
@@ -134,6 +137,10 @@ def numbers(s: str) -> set[str]:
     return {n.rstrip(".") for n in re.findall(r"\d[\d.]*", s)} | {str(SMALL[w]) for w in re.findall(r"[a-z]+", s) if w in SMALL and w != "one"}
 
 
+HIT = re.compile(r"\b(struck|str(ikes?|iking)|bomb\w*|attack\w*|shell(ed|ing)|raid(s|ed)?|missiles?|rockets?|explo\w+|blasts?|hit|drones?|fired?)\b", re.I)
+NOT_YET = re.compile(r"\b(would|could|may|might|will|warn\w*|fears?|threat\w*|prepar\w+|plans?|ahead of a)\b", re.I)
+
+
 def settle(story: dict) -> dict:
     """Mends what does not touch the facts, so a good story is not lost over a label or a village that is not on the map."""
     home = [c["iso"] for n in story["countries"] if (c := locate(n)) and c["country"]]
@@ -146,6 +153,8 @@ def settle(story: dict) -> dict:
             b["number"] = ""
         if b["animation"] in ("strike", "route") and not locate(b["animation_from"]):
             b["animation"] = {"strike": "explosion", "route": "none"}[b["animation"]]
+        if b["animation"] in ("explosion", "strike", "missile") and (not HIT.search(b["text"]) or NOT_YET.search(b["text"])):
+            b["animation"] = "none"  # never a blast on the map that nobody reported
         b["number_before"] = "" if re.search(r"\d", b["number_before"]) else b["number_before"].strip()
         b["number_after"] = " ".join(re.split(r"[,.;:]", b["number_after"])[0].split()[:6])
     return story
@@ -160,6 +169,17 @@ def invented(said: str, source: str) -> list[str]:
         if w and w[:5] not in known and w not in names:
             out.append(f"The name {w} is not in the sources.")
     return out
+
+
+DEAD = r"\b(?:dead|died?|dies|deaths?|kill(?:s|ed|ing)?)\b"
+
+
+def toll(story: dict, title: str) -> list[str]:
+    """The number of dead has to be the one in the headline, not a part of it from further down."""
+    told = [numbers(b["text"]) for b in story["beats"] if re.search(DEAD, b["text"], re.I)]
+    if re.search(DEAD, title, re.I) and len(n := numbers(title)) == 1 and any(told) and not any(n & t for t in told):
+        return [f"The headline says {n.pop()} dead. Use that number."]
+    return []
 
 
 def problems(story: dict, source: str) -> list[str]:
@@ -187,6 +207,7 @@ def convert(story: dict, lead: dict) -> dict:
     first = locate(story["beats"][0]["place"], isos)
     if first["iso"] in countries() and first["iso"] not in isos:
         isos.insert(0, first["iso"])
+    isos.sort(key=lambda i: i != first["iso"])  # the country where it happened comes first
     beats = []
     for i, b in enumerate(story["beats"]):
         beat = {"text": b["text"], "focus": b["place"], "zoom": b["zoom"], "red": b["emphasis"], "props": []}
@@ -213,7 +234,7 @@ def write(group: dict) -> dict | None:
         except (json.JSONDecodeError, requests.HTTPError) as e:
             print("  no usable answer:", e)
             continue
-        wrong = problems(story, source)
+        wrong = problems(story, source) + toll(story, items[0]["title"])
         if not wrong:
             said = [b["text"] for b in story["beats"]] + [story["strap"]]
             lines = "\n".join(f"{i + 1}. {x}" for i, x in enumerate(said))
@@ -312,14 +333,27 @@ def choose(groups: list[dict]) -> list[int]:
     picked = ask(f"These are today's candidate stories for a world news video:\n{listed}\n\nPick the {WANTED + 2} most important ones for a world audience, the biggest first. Never pick two about the same event. "
                  "Prefer things that happened today over background, things that can be seen on video, and different parts of the world. Skip sport, celebrities and features.",
                  obj(picks={"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": len(groups) - 1}, "minItems": 5, "maxItems": WANTED + 2}), 120)["picks"]
-    return list(dict.fromkeys([*picked, *range(len(groups))]))
+    return list(dict.fromkeys([*biggest(groups, picked), *picked, *range(len(groups))]))
+
+
+def named(title: str) -> set[str]:
+    """The countries in a headline. The US is in too many headlines to count."""
+    words = plain(title).split()
+    return {iso for iso, c in countries().items() for n in c["names"] if len(n) > 3 and (n in plain(title) if " " in n else any(w.startswith(n) for w in words))} - {"US"}
+
+
+def biggest(groups: list[dict], picked: list[int]) -> list[int]:
+    """An event so big that it fills several groups opens the video. In pieces, the model can miss it."""
+    where = [named(g["items"][0]["title"]) for g in groups]
+    counts = Counter(iso for w in where for iso in w)
+    if not counts or (top := counts.most_common(1)[0])[1] < 4:
+        return []
+    return [next(i for i in [*picked, *range(len(groups))] if top[0] in where[i])]
 
 
 def told_already(title: str, shown: set[str]) -> bool:
-    """A headline about a country that already has its story. The US is in too many headlines to count."""
-    words = plain(title).split()
-    named = {iso for iso, c in countries().items() for n in c["names"] if len(n) > 3 and (n in plain(title) if " " in n else any(w.startswith(n) for w in words))} - {"US"}
-    return bool(named) and named <= shown
+    """A headline about a country that already has its story."""
+    return bool(named(title)) and named(title) <= shown
 
 
 def main() -> None:

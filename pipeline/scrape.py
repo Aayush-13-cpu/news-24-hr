@@ -89,6 +89,11 @@ def on_map(group: list[dict]) -> int:
     return sum(any(f" {n} " in text for n in c["names"] if len(n) > 2) for c in countries().values())
 
 
+def newest(group: list[dict]) -> list[dict]:
+    """The latest article of each newsroom, newest first: a toll or an arrest changes within hours."""
+    return sorted({i["source"]: i for i in sorted(group, key=lambda i: -i["age"])}.values(), key=lambda i: i["age"])
+
+
 def main() -> None:
     sources = json.loads((ROOT / "sources.json").read_text())
     with ThreadPoolExecutor(8) as pool:
@@ -102,7 +107,7 @@ def main() -> None:
         top = sorted(groups, key=score, reverse=True)[:STORIES]
         out = []
         for g in top:
-            unique = list({i["source"]: i for i in sorted(g, key=lambda i: i["age"])}.values())[:4]
+            unique = newest(g)[:4]
             for i, text in zip(unique, pool.map(article, unique)):
                 i["text"] = text
             out.append({"newsrooms": len({i["source"] for i in g}), "items": unique})

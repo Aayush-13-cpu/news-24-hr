@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import lxml.html
 import requests
+from PIL import Image, ImageStat
 
 from .common import ROOT, http
 
@@ -140,13 +141,20 @@ def fetch_media(url: str, dest: Path) -> None:
             f.write(part)
 
 
-def cut(source: Path, folder: Path, still: bool) -> int:
+def flat(picture: Path) -> bool:
+    """One plain colour, like a logo card or a colour swipe between two scenes."""
+    with Image.open(picture) as im:
+        return max(ImageStat.Stat(im.resize((81, 45)).crop((22, 0, 59, 45))).stddev) < 4
+
+
+def cut(source: Path, folder: Path, still: bool, trim: list[float] | None = None) -> int:
     """The clip as numbered pictures, so every frame of the film is exact. Upright phone videos get a blurred backdrop."""
     folder.mkdir(parents=True, exist_ok=True)
     start = 0.0
     if not still:
         length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(source)], check=True, capture_output=True, text=True).stdout)
         start = max(0.0, min(length * 0.15, 4, length - SECONDS))  # past the title card that many clips open with
+        start, most = (trim[0], round((trim[1] - trim[0]) * FPS)) if trim else (start, SECONDS * FPS)
     w, h = map(int, subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source)], check=True, capture_output=True, text=True).stdout.strip().split("x")[:2])
     # Night footage filmed on a phone is close to black in a small card.
     light = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(source), "-frames:v", "1", "-vf", "scale=32:32,format=gray", "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
@@ -155,8 +163,9 @@ def cut(source: Path, folder: Path, still: bool) -> int:
             f"[b]scale=-2:{1000 if h > 1.4 * w else 734},crop=min(iw\\,972):544:(iw-ow)/2:(ih-oh)*0.4[front];[back][front]overlay=(W-w)/2:(H-h)/2{gamma},format=yuvj420p[v]")
     wide = f"[0:v]{'' if still else f'fps={FPS},'}scale=972:544:force_original_aspect_ratio=increase,crop=972:544{gamma},format=yuvj420p[v]"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-filter_complex", wide if w > 1.25 * h else look, "-map", "[v]",
-                    "-frames:v", "1" if still else str(SECONDS * FPS), "-q:v", "4", str(folder / "%04d.jpg")], check=True, timeout=180)
-    return len(list(folder.glob("*.jpg")))
+                    "-frames:v", "1" if still else str(most), "-q:v", "4", str(folder / "%04d.jpg")], check=True, timeout=180)
+    count = len(list(folder.glob("*.jpg")))
+    return next((max(90, i - 12) for i in range(90, count) if flat(folder / f"{i + 1:04d}.jpg")), count)  # the swipe to it takes a moment
 
 
 def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
@@ -169,7 +178,7 @@ def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
         raw = place / "source"
         try:
             fetch_media(m["url"], raw)
-            count = cut(raw, place, m["kind"] == "photo")
+            count = cut(raw, place, m["kind"] == "photo", p.get("trim"))
         except (requests.RequestException, OSError, ValueError, subprocess.SubprocessError) as e:
             print(f"clip failed {p['url']}: {str(e)[:120]}")
             continue

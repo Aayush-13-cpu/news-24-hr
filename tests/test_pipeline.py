@@ -3,17 +3,18 @@ import json
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from pipeline import media, write
 from pipeline.audio import spoken
 from pipeline.build import chunks, frame, outline, seen, when
 from pipeline.audio import tidy
-from pipeline.clips import fetch_media, from_bluesky, from_telegram, from_x
+from pipeline.clips import fetch_media, flat, from_bluesky, from_telegram, from_x
 from pipeline.common import locate
 from pipeline.media import near
 from pipeline.people import fits
-from pipeline.scrape import cluster
-from pipeline.write import convert, numbers, problems, settle
+from pipeline.scrape import cluster, newest
+from pipeline.write import biggest, convert, numbers, problems, settle, toll
 
 SOURCE = "Fire at Havana port. The army of Cuba says 1,750 people fled and three ships burned, Maria Lopez reported."
 BEAT = {"text": "Cuba says 1,750 people have fled a fire in the port of Havana after three ships burned there.", "place": "Havana", "zoom": "city", "emphasis": ["fled"], "animation": "fire",
@@ -41,7 +42,7 @@ def test_invented_facts_are_found():
 def test_small_slips_are_mended():
     story = copy.deepcopy(STORY)
     story["beats"][0] |= {"place": "Port of Havana", "number_before": "1,750", "number_after": "people fled, and another man died for a"}
-    story["beats"][1] |= {"place": "Atlantis", "number": "0", "animation": "strike", "animation_from": "nowhere"}
+    story["beats"][1] |= {"text": "The army says it struck again.", "place": "Atlantis", "number": "0", "animation": "strike", "animation_from": "nowhere"}
     a, b = settle(story)["beats"]
     assert (a["place"], a["number_before"], a["number_after"]) == ("Havana", "", "people fled")
     assert (b["place"], b["number"], b["animation"]) == ("Cuba", "", "explosion")
@@ -173,3 +174,32 @@ def test_captions_do_not_stop_on_a_small_word():
     said = "They struck a site and a naval shipyard in Havana.".split()
     lines = [[w["w"] for w in c["words"]] for c in chunks([{"w": w, "t": i * 0.3} for i, w in enumerate(said)], 3)]
     assert sum(lines, []) == [*said[:-1], "Havana"] and not any(line[-1] in ("a", "and", "in") for line in lines)
+
+
+def test_the_newest_article_of_each_newsroom_is_read():
+    assert [i["age"] for i in newest([{"source": "A", "age": 9}, {"source": "B", "age": 5}, {"source": "A", "age": 1}])] == [1, 5]
+
+
+def test_no_blast_on_the_map_that_nobody_reported():
+    def shown(text):
+        return settle({"countries": ["Cuba"], "beats": [BEAT | {"text": text, "animation": "explosion", "animation_from": ""}]})["beats"][0]["animation"]
+    assert shown("The UN warns that regional conflict would devastate the coast.") == "none"
+    assert shown("The US has struck a shipyard in Havana.") == "explosion"
+
+
+def test_the_toll_is_the_one_in_the_headline():
+    story = {"beats": [{"text": "Gunmen killed at least 18 people in a village."}]}
+    assert toll(story, "Gunmen kill at least 21 in Nigeria")
+    assert not toll(story, "Gunmen kill 18 in Nigeria")
+
+
+def test_an_event_in_many_pieces_opens_the_video():
+    groups = [{"items": [{"title": x}]} for x in ["Fire in Peru", "Cuba marches", "Trump on Cuba", "Cuba asks the UN", "Flights to Cuba stop"]]
+    assert biggest(groups, [0, 3]) == [3]
+    assert biggest(groups[:3], [0]) == []
+
+
+def test_a_plain_logo_card_is_not_footage(tmp_path):
+    Image.new("RGB", (972, 544), "green").save(tmp_path / "a.jpg")
+    Image.linear_gradient("L").resize((972, 544)).save(tmp_path / "b.jpg")
+    assert flat(tmp_path / "a.jpg") and not flat(tmp_path / "b.jpg")

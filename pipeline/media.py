@@ -12,11 +12,11 @@ from .common import CACHE, countries, fetch, http, locate, plain
 
 # CC BY-SA is left out on purpose: its share-alike rule could reach the whole video.
 OPEN = re.compile(r"^(cc0|pd|public domain|cc[ -]by[ -]\d)", re.I)
-BAD = re.compile(r"logo|icon|map|flag|coat of arms|diagram|chart|locator|seal|stamp|poster|painting|refugee|famil|child|portrait|wedding|funeral|settlement|fish|bird|insect|species|\(genus|\.svg", re.I)
+BAD = re.compile(r"logo|icon|map|flag|coat of arms|diagram|chart|locator|seal|stamp|poster|painting|refugee|famil|child|portrait|wedding|funeral|settlement|fish|bird|insect|species|\bsecretary\b|\bminister\b|\bpresident\b|ambassador|\barrives?\b|\bmeets?\b|\(genus|\.svg", re.I)
 
 
 # "Singapore" alone also finds cakes and people: a search for just a place has to show the place.
-VIEW = re.compile(r"skyline|cityscape|panorama|aerial|view|street|avenue|boulevard|square|building|palace|parliament|bridge|port|harbou?r|waterfront|malecon|downtown|station|border|airport|tower|stadium|mosque|cathedral|city hall", re.I)
+VIEW = re.compile(r"\b(skyline|cityscape|panorama|aerial|view|street|avenue|boulevard|square|building|palace|parliament|bridge|port|harbou?r|waterfront|malecon|downtown|station|border|airport|tower|stadium|mosque|cathedral|city hall)s?\b", re.I)
 
 
 def text(meta: dict, key: str) -> str:
