@@ -18,7 +18,7 @@ const vec = (lat, lon, r = 1) =>
 const plan = await (await fetch('/work/plan.json')).json();
 const world = (await (await fetch('/work/countries.json')).json());
 const theme = plan.theme;
-for (const k of ['accent', 'mark', 'on']) document.body.style.setProperty('--' + k, theme[k]);
+for (const k of ['accent', 'navy', 'blue', 'on']) document.body.style.setProperty('--' + k, theme[k]);
 const stories = plan.stories;
 
 const image = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
@@ -258,9 +258,9 @@ stories.forEach((s, i) => {
 // The opening turns past the other stories and ends at the first one.
 const others = stories.slice(1).reduce((sum, s) => sum + wrap(s.beats[0].cam.lon - beats[0].cam.lon), 0) / Math.max(1, stories.length - 1);
 const INTRO = plan.intro;
-const globeSpin = (t) => ({ ...GLOBE_VIEW, dist: lerp(15, GLOBE_VIEW.dist, out(step(t, 0, INTRO))), y: lerp(0.565, 0.5, inOut(step(t, INTRO - 0.5, 0.8))), lat: 20, lon: beats[0].cam.lon + Math.sign(others || 1) * clamp(Math.abs(others) + 35, 80, 150) * (1 - inOut(step(t, -0.45, first.start + 0.1))) });
+const globeSpin = (t) => ({ ...GLOBE_VIEW, dist: lerp(lerp(15, 7.9, out(step(t, 0, INTRO - 0.4))), GLOBE_VIEW.dist, inOut(step(t, INTRO - 0.45, 0.9))), y: lerp(0.565, 0.5, inOut(step(t, INTRO - 0.5, 0.8))), lat: 20, lon: beats[0].cam.lon + Math.sign(others || 1) * clamp(Math.abs(others) + 35, 80, 150) * (1 - inOut(step(t, -0.45, first.start + 0.1))) });
 const openAt = first.start - 0.75;
-const outroView = { ...GLOBE_VIEW, dist: 5.9, y: 0.565, lat: 16, lon: last.beats.at(-1).cam.lon - 12 };
+const outroView = { ...GLOBE_VIEW, dist: 7.4, y: 0.565, lat: 16, lon: last.beats.at(-1).cam.lon - 12 };
 function cameraAt(t) {
   if (t < openAt) return globeSpin(t);
   let v = mix(globeSpin(t), view(beats[0]), inOut(step(t, openAt, 1.2)));
@@ -324,20 +324,19 @@ $('brand').innerHTML = theme.brand.map((l) => `<span>${esc(l)}</span>`).join('')
   await document.fonts.load('215px Anton'); g.font = '215px Anton';
   $('brand').style.fontSize = Math.min(215, (215 * 900) / g.measureText(widest).width) + 'px';
 }
-await document.fonts.load('800 40px Playfair');
+await document.fonts.load('900 38px Inter');
 const labels = stories.flatMap((s) => s.beats.flatMap((b) => b.labels.map((l) => ({ ...l, start: l.at, end: b.end, e: el($('labels'), l.city ? `label city ${l.city}` : 'label', esc(l.text)) }))));
 const frame = (c, age) => `${c.src}/${String(((c.first + Math.floor(age * 30 + 1e-6)) % c.frames) + 1).padStart(4, '0')}.jpg`;
 const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   const html = {
-    news: () => (c.headline ? `<div class="bar"><b>${esc(c.source)}</b><u>${esc(c.date)}</u></div><div class="paper"><p>${c.headline.split(' ').map((w) => `<mark>${esc(w)} </mark>`).join('')}</p></div>` : '')
-      + `<div class="pic"><img src="${esc(c.frames ? frame(c, 0) : c.src)}"></div><div class="bar foot"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div>`,
-    stat: () => `${esc(c.pre)}<strong></strong>${esc(c.post)}`,
+    face: () => `<img src="${esc(c.src)}"><b>${esc(c.name)}</b>`,
+    news: () => `<div class="foot"><i></i><b>${esc(c.title)}</b><u>${esc(c.credit)}</u></div><div class="pic"><img src="${esc(c.frames ? frame(c, 0) : c.src)}">${c.stat ? `<div class="stat">${esc(c.stat.pre)}<strong></strong>${esc(c.stat.post)}</div>` : ''}</div><div class="strap"><p>${esc(c.headline)}</p><u>${esc(c.source)}</u></div>`,
     claims: () => c.sides.map((x) => `<div><small>${esc(x.who)}</small>${esc(x.says)}</div>`).join(''),
   }[c.kind]();
-  const e = el($('cards'), { stat: 'stat', claims: 'claims' }[c.kind] ?? 'card', html);
-  if (c.kind !== 'claims') e.style.bottom = H - 1540 + 'px';
+  const e = el($('cards'), { claims: 'claims', face: `face${c.side ? ' left' : ''}` }[c.kind] ?? 'card', html);
+  if (c.kind === 'news') e.style.bottom = H - 1540 + 'px';
   const p = e.querySelector('p');
-  if (p) for (let size = 40; size > 26; size--) { p.style.font = `800 ${size}px/1.28 Playfair`; if (p.offsetHeight < size * 1.28 * 2.5) break; } // two lines, so the card never covers the country
+  if (p) for (let size = 38; size > 20; size--) { p.style.fontSize = `${size}px`; if (p.offsetHeight <= 60) break; } // two lines, so the card never covers the country
   return { ...c, e };
 })));
 // The whole line stands from the start, so it is centred; each word lights up when it is said.
@@ -345,7 +344,9 @@ const words = (parent, list, t, rest) => {
   parent.innerHTML = list.map((w) => { const k = step(t, w.t - 0.05, 0.14); return `<span class="${w.em && k > 0.5 ? 'em' : ''}" style="opacity:${rest + (1 - rest) * k}">${esc(w.w)}</span>`; }).join(' ');
 };
 $('prog').innerHTML = stories.map(() => '<div><i></i></div>').join('');
-$('bug').textContent = theme.bug ?? '';
+$('bug').innerHTML = `${esc(theme.brand[0])}<b>${esc(theme.brand[1])}</b>`;
+$('tag').textContent = theme.tagline;
+$('full').firstElementChild.textContent = '▶  ' + theme.full;
 $('date').firstElementChild.textContent = plan.date;
 
 async function overlay(t) {
@@ -374,24 +375,33 @@ async function overlay(t) {
     c.e.style.display = k > 0 ? '' : 'none';
     if (k <= 0) continue;
     const enter = 1 - (1 - step(t, c.start, 0.5)) ** 4, age = t - c.start;
-    c.e.style.opacity = k; c.e.style.transform = `translateY(${(1 - enter) * 26}px)`;
+    c.e.style.opacity = k; c.e.style.transform = c.kind === 'claims' || c.lead ? `translateY(${(1 - enter) * 60}px)` : '';
     if (c.frames > 1) { const i = c.e.querySelector('img'), src = frame(c, age); if (i.getAttribute('src') !== src) { i.src = src; loading.push(i.decode()); } }
     else if (c.kind === 'news') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
-    if (c.kind === 'stat') { const v = c.value * out(step(t, c.start + 0.05, 0.8)); c.e.querySelector('strong').textContent = (c.prefix ?? '') + v.toLocaleString('en-US', { minimumFractionDigits: c.decimals ?? 0, maximumFractionDigits: c.decimals ?? 0 }) + (c.suffix ?? ''); }
-    if (c.headline) { const m = [...c.e.querySelectorAll('mark')], done = step(t, c.start + 0.4, 1.6) * m.length * 0.75; m.forEach((x, i) => x.style.setProperty('--w', clamp(done - i) * 100 + '%')); }
+    if (c.kind === 'face') { const up = back(step(t, c.start, 0.5)); [...c.e.children].forEach((x, i) => (x.style.transform = `translateY(${(1 - (i ? inOut(step(t, c.start + 0.2, 0.3)) : up)) * 110}%)`)); }
+    if (c.stat) {
+      const s = c.stat, v = s.value * out(step(t, s.at + 0.05, 0.8)), digits = { minimumFractionDigits: s.decimals ?? 0, maximumFractionDigits: s.decimals ?? 0 };
+      c.e.querySelector('strong').textContent = (s.prefix ?? '') + v.toLocaleString('en-US', digits) + (s.suffix ?? '');
+      c.e.querySelector('.stat').style.transform = `translateX(${(inOut(step(t, s.at, 0.45)) - 1) * 101}%)`;
+    }
+    if (c.lead) { const w = inOut(step(t, c.start + 0.25, 0.7)); c.e.querySelector('.strap p').style.clipPath = `inset(0 ${(1 - w) * 100}% 0 0)`; }
   }
-  $('prog').style.display = $('bug').style.display = theme.chrome && t > first.start - 0.3 && !outro ? 'flex' : 'none';
-  if (theme.chrome) [...$('prog').children].forEach((d, i) => (d.firstChild.style.width = step(t, stories[i].start, stories[i].end - stories[i].start) * 100 + '%'));
+  $('prog').style.display = $('bug').style.display = t > first.start - 0.3 && !outro ? 'flex' : 'none';
+  [...$('prog').children].forEach((d, i) => (d.firstChild.style.width = step(t, stories[i].start, stories[i].end - stories[i].start) * 100 + '%'));
   const o = plan.outro.start, a = step(t, o - 0.7, 0.25), click = plan.outro.end + 0.1;
-  $('follow').style.opacity = $('hand').style.opacity = a; $('kicker').style.opacity = step(t, o, 0.3);
+  $('follow').style.opacity = $('hand').style.opacity = a; const full = back(step(t, o - 0.1, 0.45)); $('full').style.opacity = step(t, o - 0.1, 0.25); $('full').style.transform = `translateY(${(1 - full) * 60}px)`;
   const opening = 1 - step(t, INTRO - 0.4, 0.3), date = back(step(t, 0.75, 0.35)) * opening;
   $('date').style.opacity = step(t, 0.75, 0.2) * opening; $('date').style.transform = `scale(${0.7 + 0.3 * date})`;
   const done = t > click, press = 1 - 0.09 * Math.sin(Math.PI * step(t, click - 0.12, 0.24)), b = $('follow').firstElementChild;
-  b.textContent = done ? '✓ FOLLOWING' : '+ FOLLOW'; b.style.background = done ? '#2b303a' : ''; b.style.color = done ? '#fff' : '';
+  b.textContent = done ? '✓ FOLLOWING' : '+ FOLLOW'; b.style.background = done ? 'var(--blue)' : ''; b.style.color = done ? '#fff' : '';
   b.style.transform = `scale(${press * (0.8 + 0.2 * back(a))})`;
   $('hand').style.transform = `translate(${lerp(90, -10, inOut(step(t, o, 1)))}px,${lerp(110, 10, inOut(step(t, o, 1)))}px) scale(${press})`;
-  const br = out(step(t, o + 0.35, 0.6)) + out(step(t, 0.25, 0.5)) * opening;
-  $('brand').style.opacity = br; $('brand').style.transform = `translateY(${(1 - br) * 330}px)`;
+  const br = out(step(t, o + 0.35, 0.6)) + out(step(t, -0.1, 0.35)) * opening;
+  $('brand').style.opacity = br; $('brand').style.transform = `translateY(${(1 - br) * 120}px)`;
+  $('brand').lastElementChild.style.clipPath = `inset(-20px ${(1 - inOut(step(t, t > o ? o + 0.45 : 0.15, 0.4))) * 100}% -40px -20px)`;
+  $('tag').style.opacity = t > o ? 0 : step(t, 0.45, 0.3) * opening;
+  [...$('wipe').children].forEach((d, i) => { d.style.transform = `translateX(${lerp(0, 2100, inOut(step(t, -0.33 + (2 - i) * 0.1, 0.62)))}px) skewX(-14deg)`; });
+  $('wipe').style.display = t < 1 ? '' : 'none';
   await Promise.all(loading);
 }
 

@@ -37,5 +37,19 @@
   {"site": "bluesky", "handle": "msf.org", "name": "MSF", "countries": []},
   {"site": "bluesky", "handle": "unrwa.org", "name": "UNRWA", "countries": []},
   {"site": "bluesky", "handle": "esa.int", "name": "ESA", "countries": []},
-  {"site": "bluesky", "handle": "whitehouse-47.bsky.social", "name": "White House", "countries": ["US"]}
+  {"site": "bluesky", "handle": "whitehouse-47.bsky.social", "name": "White House", "countries": ["US"]},
+  {"site": "bluesky", "handle": "efe.com", "name": "EFE", "countries": []},
+  {"site": "bluesky", "handle": "en.france24.com", "name": "France 24", "countries": []},
+  {"site": "bluesky", "handle": "france24.com", "name": "France 24", "countries": []},
+  {"site": "bluesky", "handle": "afp.com", "name": "AFP", "countries": []},
+  {"site": "bluesky", "handle": "euronews.com", "name": "Euronews", "countries": []},
+  {"site": "bluesky", "handle": "cnn.com", "name": "CNN", "countries": []},
+  {"site": "bluesky", "handle": "tvpworld.bsky.social", "name": "TVP World", "countries": []},
+  {"site": "bluesky", "handle": "europapress.es", "name": "Europa Press", "countries": []},
+  {"site": "bluesky", "handle": "elpais.com", "name": "El Pais", "countries": []},
+  {"site": "bluesky", "handle": "pbsnews.org", "name": "PBS News", "countries": []},
+  {"site": "bluesky", "handle": "apnews.com", "name": "AP", "countries": []},
+  {"site": "bluesky", "handle": "reuters.com", "name": "Reuters", "countries": []},
+  {"site": "bluesky", "handle": "channel4news.bsky.social", "name": "Channel 4 News", "countries": []},
+  {"site": "bluesky", "handle": "nbcnews.com", "name": "NBC News", "countries": []}
 ]

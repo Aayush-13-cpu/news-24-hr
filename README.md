@@ -1,4 +1,4 @@
-# 24 Hour World News: automated news short
+# News Savvy: automated world news short
 
 Every day GitHub's runners read the world news, write a script, voice it, animate it on a 3D satellite globe and publish a vertical 1080×1920 video under **Releases**. Everything is open source and nothing runs on your computer.
 
@@ -6,8 +6,9 @@ Every day GitHub's runners read the world news, write a script, voice it, animat
 |---|---|---|
 | Scrape | `pipeline/scrape.py`, `sources.json` | Feeds of the last 24 hours, grouped by event, ranked by how many newsrooms report it |
 | Write | `pipeline/write.py` | Qwen3.5-9B on the runner. Code rejects numbers, names and places that are not in the articles |
-| Clips | `pipeline/clips.py`, `accounts.json` | Videos and photos from official X, Telegram and Bluesky accounts; the model picks those that fit the story, then looks at the pictures and drops text cards, talking heads and graphics |
+| Clips | `pipeline/clips.py`, `accounts.json` | Real footage of each event: a Bluesky search plus official and newsroom accounts on X, Telegram and Bluesky. The model marks every post, then looks at the best ones and drops text cards, studio talk and graphics |
 | Build | `pipeline/build.py`, `audio.py`, `media.py` | Kokoro voice, word timings, sounds, map crops, flags, freely licensed photos |
+| Faces | `pipeline/people.py` | Openly licensed Wikipedia portraits of leaders, cut out, that pop up when they are named |
 | Render | `render.mjs`, `engine/` | three.js in headless Chrome, on 16 machines at once |
 | Release | `.github/workflows/short.yml` | Joins the parts, checks the length, creates the release with sources and photo credits |
 

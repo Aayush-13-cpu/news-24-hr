@@ -1,14 +1,26 @@
 {
-  "name": "24 Hour World News",
+  "name": "News Savvy",
   "timezone": "UTC",
   "voice": "am_michael",
   "speed": 1.12,
   "hook": "This is what happened in the last 24 hours.",
-  "outro": "Follow 24 Hour World News for more.",
-  "say": {"Saicic": "Sigh-chitch", "Yaounde": "Yah-oon-day", "Zelenskyy": "Zelensky", "Kyiv": "Keev"},
-  "themes": {
-    "reference": {"brand": ["24 HOUR", "WORLD NEWS"], "accent": "#e8112d", "on": "#ffffff", "mark": "#f5a9ba", "chrome": false},
-    "channel": {"brand": ["24 HOUR", "WORLD NEWS"], "accent": "#ffc400", "on": "#111111", "mark": "#ffe27a", "chrome": true, "bug": "24H WORLD NEWS"}
+  "outro": "Watch the full video on our channel, and follow News Savvy for more.",
+  "say": {
+    "Saicic": "Sigh-chitch",
+    "Yaounde": "Yah-oon-day",
+    "Zelenskyy": "Zelensky",
+    "Kyiv": "Keev"
   },
-  "theme": "channel"
+  "theme": {
+    "brand": [
+      "NEWS",
+      "SAVVY"
+    ],
+    "full": "WATCH THE FULL VIDEO ON OUR CHANNEL",
+    "tagline": "THE WORLD IN 24 HOURS",
+    "accent": "#e3132c",
+    "navy": "#0a1c48",
+    "blue": "#1f6bff",
+    "on": "#ffffff"
+  }
 }

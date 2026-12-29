@@ -16,10 +16,10 @@ import trafilatura
 
 from .common import ROOT, WORK, countries, http, plain
 
-HOURS, STORIES = 24, 14
+HOURS, STORIES = 24, 24
 STOP = set("the a an of in on at to for and or with after over from by as is are was were be has have had its his her their it that this who what why how says say said new more than first amid into out up not but us un will could would about people news year years day days live".split())
 # Explainers, opinion and sport are not "what happened". Old wars get no bonus, only fresh coverage does.
-SKIP = re.compile(r"\b(quiz|opinion|podcast|explained|fact check|photos|pictures|in maps|key moments|what we know|who is|cup final|review|recipe|appeal)\b|^(why|how|what|will|can)\b|\?$", re.I)
+SKIP = re.compile(r"\b(quiz|opinion|podcast|explained|fact check|photos|pictures|in maps|key moments|what we know|who is|cup final|review|recipe|appeal|mapped|live updates|tributes)\b|^(why|how|what|will|can)\b|\?$", re.I)
 
 
 def read(source: dict) -> list[dict]:
@@ -76,7 +76,9 @@ def article(item: dict) -> str:
     """The article text, or the feed summary if the site does not want bots."""
     try:
         if allowed(item["url"]) and (r := http.get(item["url"], timeout=25)).ok:
-            return (trafilatura.extract(r.text, include_comments=False) or "")[:3500]
+            text = (trafilatura.extract(r.text, include_comments=False) or "")[:3500]
+            said, wanted = f" {plain(text)}", {w for w in plain(item["title"]).split() if len(w) > 3 and w not in STOP}
+            return text if sum(f" {w[:5]}" in said for w in wanted) * 2 >= len(wanted) else ""  # not a cookie or browser notice
     except requests.RequestException as e:
         print(f"{item['url']}: {e}")
     return ""

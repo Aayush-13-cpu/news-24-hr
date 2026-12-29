@@ -18,6 +18,7 @@ import requests
 from PIL import Image
 
 from .clips import clips, posts, search
+from .scrape import STOP
 from .common import CACHE, ROOT, WORK, countries, fetch, locate, plain
 
 RUNTIME = ("https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz", "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b")
@@ -89,7 +90,8 @@ def text(longest: int = 200) -> dict:
 
 STORY = obj(
     countries={"type": "array", "items": text(40), "minItems": 1, "maxItems": 3},
-    beats={"type": "array", "minItems": 2, "maxItems": 3, "items": obj(
+    strap=text(44), people={"type": "array", "items": text(40), "maxItems": 2},
+    beats={"type": "array", "minItems": 3, "maxItems": 3, "items": obj(
         text=text(170), place=text(40), zoom={"enum": ["city", "region", "country", "wide"]}, emphasis={"type": "array", "items": text(20), "maxItems": 2},
         animation={"enum": list(PROPS)}, animation_word=text(20), animation_from=text(40), number=text(14), number_before=text(24), number_after=text(44))},
     photos={"type": "array", "items": text(40), "minItems": 2, "maxItems": 3},
@@ -100,13 +102,17 @@ WRITE = """Write one story of a fast 90-second world news video. A narrator spea
 {sources}
 
 Rules for the story:
-- 2 or 3 beats. Each beat is one spoken sentence of 8 to 17 words. 24 to 36 words in the whole story.
-- Beat 1 says who did what and where. Then the key number or detail. The last beat gives the consequence, the reaction or what is still unknown.
+- 3 beats. Each beat is one spoken sentence of 9 to 17 words. 30 to 42 words in the whole story.
+- Together they tell one story. Beat 1 is the news: who did what and where, with the strongest fact first. Beat 2 is the detail that makes it real: the number of people, what was hit, how it happened. Beat 3 is why it matters: the reaction, the consequence or what happens next.
+- Each sentence leads to the next one and adds something new. Never repeat a fact.
+- Short, strong verbs in the active voice. The first words of beat 1 already name the country or the person.
 - Plain, neutral English. Present perfect for what just happened ("Turkey has closed..."). No hype, no opinion, no question.
 - Use only facts from the sources. Claims need the person or group who makes them ("The army says..."). Copy names and numbers exactly, numbers as digits.
 - Write for the ear: no brackets, no abbreviations that have to be spelled out, no quotes longer than 4 words.
 
 Fields:
+- strap: the headline on screen, 3 to 6 words in your own words, such as "US strikes Havana port".
+- people: full names of the national or world leaders that the sentences name, such as "Vladimir Putin". Empty if there are none. Never victims, suspects or private people.
 - countries: countries to show with their flag, the main one first. Common English names.
 - place: the city or country this beat is about. It must be a real place on a map and named in the sources.
 - zoom: city, region, country, or wide for two countries that are far apart.
@@ -116,8 +122,8 @@ Fields:
 - animation_from: only for strike and route, the place it comes from. Otherwise "".
 - number: the one important number of the sentence as digits, such as "1,750" or "83.7%". "" if there is none. At most one beat has a number.
 - number_before and number_after: short words around it on screen, such as "more than" and "drones in one week".
-- photos: 2 or 3 things to search in a photo archive, each 1 to 3 words: a place, building or person in the story, such as "Havana harbor".
-- search: 2 or 3 searches that find social media videos of this incident, each 2 words that people there would use, such as "Havana explosions".
+- photos: 2 or 3 real places or buildings from the story to search in a photo archive, each 1 to 3 words with their name, such as "Havana harbor".
+- search: 2 or 3 searches that find social media videos of this incident, each 1 or 2 words that would be in the post, a name or a place and what happened, such as "Havana explosions".
 {feedback}"""
 
 
@@ -143,20 +149,25 @@ def settle(story: dict) -> dict:
     return story
 
 
+def invented(said: str, source: str) -> list[str]:
+    """Numbers and names that the sources do not have."""
+    known, names = f" {plain(source)} ", {n for c in countries().values() for x in c["names"] for n in x.split()}
+    out = [f"The number {n} is not in the sources." for n in sorted(numbers(said) - numbers(source))]
+    for w in re.findall(r"(?<![.!?] )(?<!^)\b[A-Z][\w'’-]+", said):
+        w = plain(re.sub(r"['’]s$", "", w))
+        if w and w[:5] not in known and w not in names:
+            out.append(f"The name {w} is not in the sources.")
+    return out
+
+
 def problems(story: dict, source: str) -> list[str]:
     """What is wrong with a story, in words the model can act on."""
-    out, known = [], f" {plain(source)} "
+    out = []
     said = " ".join(b["text"] for b in story["beats"])
-    if not 18 <= len(said.split()) <= 46:
-        out.append(f"The story has {len(said.split())} words, it needs 24 to 36.")
-    for n in sorted(numbers(said) - numbers(source)):
-        out.append(f"The number {n} is not in the sources.")
-    names = {n for c in countries().values() for x in c["names"] for n in x.split()}
+    if not 22 <= len(said.split()) <= 52:
+        out.append(f"The story has {len(said.split())} words, it needs 30 to 42.")
     for b in story["beats"]:
-        for w in re.findall(r"(?<![.!?] )(?<!^)\b[A-Z][\w'’-]+", b["text"]):
-            w = plain(re.sub(r"['’]s$", "", w))
-            if w and w[:5] not in known and w not in names:
-                out.append(f"The name {w} is not in the sources.")
+        out += invented(b["text"], source)
         if b["number"] and (not re.search(r"\d", b["number"]) or not numbers(b["number"]) <= numbers(b["text"])):
             out.append(f"The number {b['number']} is not in its sentence.")
         if not locate(b["place"]):
@@ -187,25 +198,32 @@ def convert(story: dict, lead: dict) -> dict:
     quiet = [b for b in beats if "stat" not in b]
     if quiet:
         quiet[min(1, len(quiet) - 1)]["headline"] = True
-    return {"headline": lead["title"], "source": lead["source"], "url": lead["url"], "countries": isos[:3], "photos": story["photos"], "search": story.get("search", []), "beats": beats}
+    return {"headline": lead["title"], "strap": story.get("strap", ""), "people": story.get("people", []), "source": lead["source"], "url": lead["url"], "countries": isos[:3], "photos": story["photos"], "search": story.get("search", []), "beats": beats}
 
 
 def write(group: dict) -> dict | None:
-    items = [i | {"body": i["text"] or i["summary"]} for i in group["items"]]
+    items = [i | {"body": i["summary"] + "\n" + i["text"]} for i in group["items"]]
     source = "\n".join(f"<source name=\"{i['source']}\">\n{i['title']}\n{i['body'][:3000]}\n</source>" for i in items[:3])
     feedback = ""
     for seed in range(1, 4):
         try:
-            story = settle(ask(WRITE.format(sources=source, props="; ".join(f"{k}: {v}" for k, v in PROPS.items()), feedback=feedback), STORY, 900, seed))
+            story = settle(ask(WRITE.format(sources=source, props="; ".join(f"{k}: {v}" for k, v in PROPS.items()), feedback=feedback), STORY, 1000, seed))
         except (json.JSONDecodeError, requests.HTTPError) as e:
             print("  no usable answer:", e)
             continue
         wrong = problems(story, source)
         if not wrong:
-            lines = "\n".join(f"{i + 1}. {b['text']}" for i, b in enumerate(story["beats"]))
-            check = ask(f"{source}\n\nSentences from a news script:\n{lines}\n\nFor each sentence decide if the sources clearly support every part of it, including who did it, who said it and whether it is confirmed.",
-                        obj(sentences={"type": "array", "minItems": len(story["beats"]), "maxItems": len(story["beats"]), "items": obj(problem=text(160), supported={"type": "boolean"})}), 500)
-            wrong = [f"Sentence {i + 1} is not supported: {s['problem']}" for i, s in enumerate(check["sentences"]) if not s["supported"]]
+            said = [b["text"] for b in story["beats"]] + [story["strap"]]
+            lines = "\n".join(f"{i + 1}. {x}" for i, x in enumerate(said))
+            check = ask(f"{source}\n\nSentences from a news script:\n{lines}\n\nFor each sentence decide if the sources clearly support every part of it, including who did it, who said it and whether it is confirmed. Other words for the same fact are fine.",
+                        obj(sentences={"type": "array", "minItems": len(said), "maxItems": len(said), "items": obj(problem=text(160), supported={"type": "boolean"})}), 600)["sentences"]
+            if not check[-1]["supported"] or invented(story["strap"], source):
+                story["strap"] = ""  # then the newsroom's own headline is shown
+            wrong = [f"Sentence {i + 1} is not supported: {s['problem']}" for i, s in enumerate(check[:-1]) if not s["supported"]]
+            good = [b for b, s in zip(story["beats"], check) if s["supported"]]
+            if wrong and seed > 1 and check[0]["supported"] and len(good) > 1:  # one weak sentence is no reason to lose a top story
+                print("  cut:", wrong)
+                story["beats"], wrong = good, []
         if not wrong:
             return convert(story, items[0])
         print("  try", seed, wrong)
@@ -213,69 +231,93 @@ def write(group: dict) -> dict | None:
     return None
 
 
-PICK = """A news video shows this story:
+RATE = """A news video shows this story:
 {story}
 
 These are recent social media posts. Each has a video or a photo:
 {posts}
 
-Pick the posts whose picture very likely shows this same event, its place or the people in it. The posts can be in any language.
-A post about another event in the same country does not fit. Leave out text cards, greetings, studio talk, jokes, opinion and anything that shows dead or wounded people. Footage from the scene is best. An empty list is a good answer. At most 4, the best first.
-title: 1 to 4 English words that say what the picture shows, without claiming more than the post says."""
+Give every post, in this order, a mark. The posts can be in any language.
+2: the picture very likely shows this event, what followed from it, its place now, or the people in the story.
+1: the same subject, but it is unclear what the picture shows.
+0: another event, opinion, a joke, a studio talk, or only text."""
 
 
-def pick(story: dict, found: list[dict]) -> list[dict]:
-    near = [*search(story["search"])[:25], *sorted(found, key=lambda p: not set(p["countries"]) & set(story["countries"]))][:45]  # Moscow also posts about Cuba
+def shortlist(story: dict, found: list[dict]) -> list[dict]:
+    """The posts that share the most names and words with the story."""
+    keys = {w[:5] for w in plain(" ".join([story["headline"], story["strap"], *story["search"], *(b["text"] + " " + b["focus"] for b in story["beats"])])).split() if len(w) > 3 and w not in STOP}
+    places = {w[:5] for n in [*(b["focus"] for b in story["beats"]), *(countries()[i]["name"] for i in story["countries"])] for w in plain(n).split() if len(w) > 3}
+
+    def score(p: dict) -> int:
+        words = {w[:5] for w in plain(p["text"]).split()}
+        return len(words & keys) + 2 * bool(words & places) + (p["media"][0]["kind"] == "video") + 2 * p.get("sure", True)  # verified or from accounts.json
+    return sorted((p for p in found if score(p) > 2 + 2 * p.get("sure", True)), key=score, reverse=True)[:14]
+
+
+def pick(story: dict, found: list[dict], used: set[str]) -> list[dict]:
+    """Up to two posts that show the story, looked at by the model."""
+    queries = dict.fromkeys([*story["search"], *(b["focus"] for b in story["beats"]), countries()[story["countries"][0]]["name"]])
+    near = shortlist(story, [p for p in {p["url"]: p for p in [*search(list(queries)), *found]}.values() if p["url"] not in used])
     if not near:
         return []
     listed = "\n".join(f"{i}. [{p['name']}, {p['media'][0]['kind']}, {p['time'][:16]}] <source>{p['text'][:280]}</source>" for i, p in enumerate(near))
     told = story["headline"] + "\n" + " ".join(b["text"] for b in story["beats"])
-    picks = ask(PICK.format(story=told, posts=listed), obj(picks={"type": "array", "maxItems": 4, "items": obj(post={"type": "integer", "minimum": 0, "maximum": len(near) - 1}, title=text(32))}), 200)["picks"]
+    marks = ask(RATE.format(story=told, posts=listed), obj(marks={"type": "array", "minItems": len(near), "maxItems": len(near), "items": {"type": "integer", "minimum": 0, "maximum": 2}}), 100)["marks"]
+    print("  posts:", len(near), "marks", marks)
+    best = sorted((i for i, m in enumerate(marks) if m == 2), key=lambda i: near[i]["media"][0]["kind"] != "video")
     out = []
-    for k in {k["post"]: k for k in picks}.values():
-        post = near[k["post"]] | {"title": k["title"]}
-        if len(out) < 2 and looks_right(post, told):
-            out.append(post)
+    for i in best[:4]:
+        if len(out) < 2 and (title := looks_right(near[i], told)):
+            out.append(near[i] | {"title": title})
+    used |= {p["url"] for p in out}
     return out
 
 
 LOOK = """These are three moments of one social media video, side by side.
 
 seen: what is in the picture, in a few words.
-filmed: true if a camera recorded this real scene, also if it is dark, shaky or blurred or has a small caption or logo. False for drawings, computer graphics, animations and screenshots.
-lettering: true if a headline, article or chart takes up most of the picture.
-talking: true if it only shows a person talking to the camera.
+filmed: true if a camera recorded this real scene, also if it is dark, shaky or blurred or has a caption or logo. False for drawings, computer graphics, animations and screenshots.
+lettering: true if the picture is mostly a text card, an article or a chart. Signs, flags and banners held by people do not count.
+talking: true if it only shows a reporter, a presenter or a commentator talking. False for a leader or an official who speaks in public.
 wounded: true only if a dead or bleeding person is clearly visible.
-related: the post says "{text}". True if the scene could belong to this news: {story}"""
+related: the post says "{text}". True if the scene could belong to this news: {story}
+title: 2 to 4 English words for the caption, what is seen and where, such as "Protest in Havana"."""
 
 
-def looks_right(post: dict, told: str) -> bool:
-    """The text of a post can promise anything, so the model has to see the pictures too."""
+def looks_right(post: dict, told: str) -> str:
+    """The caption for a post that shows the story, or "". The text of a post can promise anything, so the model has to see the pictures."""
     strip = Image.new("RGB", (1344, 251))
     with tempfile.TemporaryDirectory() as folder:
         if not (got := clips([post], Path(folder), 0)):
-            return False
+            return ""
         for i in range(3):
             strip.paste(Image.open(Path(folder) / "0_0" / f"{1 + (got[0]['frames'] - 1) * i // 2:04d}.jpg").resize((448, 251)), (448 * i, 0))
     data = io.BytesIO()
     strip.save(data, "JPEG", quality=88)
     try:
-        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), **{k: {"type": "boolean"} for k in ("filmed", "lettering", "talking", "wounded", "related")}), 160,
+        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), **{k: {"type": "boolean"} for k in ("filmed", "lettering", "talking", "wounded", "related")}, title=text(32)), 190,
                 image="data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode())
     except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
         print("  not looked at, so not used:", post["url"], str(e)[:100])
-        return False
+        return ""
     print("  look:", post["url"], v)
-    return v["filmed"] and v["related"] and not (v["lettering"] or v["talking"] or v["wounded"])
+    return (v["title"].strip() or "Video") if v["filmed"] and v["related"] and not (v["lettering"] or v["talking"] or v["wounded"]) else ""
 
 
 def choose(groups: list[dict]) -> list[int]:
     """The order of the stories: the model's pick first, then the rest by rank as a reserve."""
     listed = "\n".join(f"{i}. [{g['newsrooms']} newsrooms] " + " / ".join(x["title"] for x in g["items"][:2]) for i, g in enumerate(groups))
     picked = ask(f"These are today's candidate stories for a world news video:\n{listed}\n\nPick the {WANTED + 2} most important ones for a world audience, the biggest first. Never pick two about the same event. "
-                 "Prefer things that happened today over background, and different parts of the world. Skip sport, celebrities and features.",
+                 "Prefer things that happened today over background, things that can be seen on video, and different parts of the world. Skip sport, celebrities and features.",
                  obj(picks={"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": len(groups) - 1}, "minItems": 5, "maxItems": WANTED + 2}), 120)["picks"]
     return list(dict.fromkeys([*picked, *range(len(groups))]))
+
+
+def told_already(title: str, shown: set[str]) -> bool:
+    """A headline about a country that already has its story. The US is in too many headlines to count."""
+    words = plain(title).split()
+    named = {iso for iso, c in countries().items() for n in c["names"] if len(n) > 3 and (n in plain(title) if " " in n else any(w.startswith(n) for w in words))} - {"US"}
+    return bool(named) and named <= shown
 
 
 def main() -> None:
@@ -283,10 +325,13 @@ def main() -> None:
     found = posts()
     print(len(found), "posts with a video or photo")
     server = start()
-    stories, shown = [], set()
+    stories, shown, used = [], set(), set()
     try:
         for i in choose(groups):
             print(groups[i]["items"][0]["title"])
+            if told_already(groups[i]["items"][0]["title"], shown):
+                print("  this country has its story, skipped")
+                continue
             story = write(groups[i])
             if not story:
                 print("  left out")
@@ -294,7 +339,7 @@ def main() -> None:
                 print("  the same country again, left out")
             else:
                 shown.add(story["countries"][0])
-                story["clips"] = pick(story, found)
+                story["clips"] = pick(story, found, used)
                 print("  clips:", [(c["title"], c["url"]) for c in story["clips"]])
                 stories.append(story)
             if len(stories) == WANTED:

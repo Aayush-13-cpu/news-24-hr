@@ -11,6 +11,7 @@ from pipeline.audio import tidy
 from pipeline.clips import fetch_media, from_bluesky, from_telegram, from_x
 from pipeline.common import locate
 from pipeline.media import near
+from pipeline.people import fits
 from pipeline.scrape import cluster
 from pipeline.write import convert, numbers, problems, settle
 
@@ -129,12 +130,25 @@ def test_busy_photo_search_falls_back_to_the_article(monkeypatch):
 
 
 def test_only_two_clips_that_look_right_are_used(monkeypatch):
-    posts = [{"url": str(i), "text": "fire in Havana", "countries": ["Cuba"], "name": "a", "time": "2026-12-28T08:00", "media": [{"kind": "video"}]} for i in range(4)]
-    looked = []
-    monkeypatch.setattr(write, "looks_right", lambda post, told: looked.append(post["url"]) or post["url"] != "0")
-    monkeypatch.setattr(write, "ask", lambda *a, **k: {"picks": [{"post": i, "title": "Fire"} for i in range(4)]})
+    def post(i, text): return {"url": str(i), "text": text, "countries": [], "name": "a", "time": "2026-12-28T08:00", "media": [{"kind": "video"}]}
+    looked, used = [], {"9"}
+    monkeypatch.setattr(write, "looks_right", lambda p, told: looked.append(p["url"]) or ("" if p["url"] == "0" else "Fire in Havana"))
+    monkeypatch.setattr(write, "ask", lambda *a, **k: {"marks": [2, 1, 2, 2, 2]})
     monkeypatch.setattr(write, "search", lambda queries: [])
-    assert [p["url"] for p in write.pick(STORY | {"headline": "Fire in Havana", "search": []}, posts)] == ["1", "2"] and looked == ["0", "1", "2"]
+    story = {"headline": "Fire in Havana", "strap": "", "search": [], "countries": ["CU"], "beats": [{"text": "A fire burns in Havana port.", "focus": "Havana"}]}
+    found = write.pick(story, [post(9, "Havana fire"), *(post(i, "Fire in Havana port") for i in range(5)), post(7, "Snow in Oslo")], used)
+    assert [(p["url"], p["title"]) for p in found] == [("2", "Fire in Havana"), ("3", "Fire in Havana")] and looked == ["0", "2", "3"] and used == {"9", "2", "3"}
+
+
+def test_one_weak_sentence_does_not_lose_the_story(monkeypatch):
+    story = {"countries": ["Cuba"], "photos": [], "search": [], "strap": "Fire kills 99 in Havana", "topic": "DISASTER", "beats": [BEAT, BEAT | {"text": "The army says the fire is still burning there.", "number": ""}, BEAT | {"text": "People of Havana have never seen this before.", "number": ""}]}
+    monkeypatch.setattr(write, "ask", lambda prompt, *a, **k: {"sentences": [{"supported": i != 2, "problem": "x"} for i in range(4)]} if "Sentences from" in prompt else copy.deepcopy(story))
+    done = write.write({"items": [{"source": "BBC", "title": "Fire", "url": "u", "summary": SOURCE + " It is still burning.", "text": ""}]})
+    assert len(done["beats"]) == 2 and done["strap"] == ""  # 99 is invented
+
+
+def test_a_country_is_told_once():
+    assert write.told_already("Trump claims Cuban drones", {"CU"}) and not write.told_already("Fire in Oman and Cuba", {"CU"}) and not write.told_already("Trump signs law in US", {"US"})
 
 
 @pytest.mark.parametrize("iso", ["US", "RU", "CL", "ID", "CU", "BD", "LB", "FR"])
@@ -147,3 +161,9 @@ def test_the_whole_country_is_in_the_picture(iso):
 
 def test_far_territories_do_not_move_the_camera():
     assert max(y for y, _ in outline(["US"])) > 70 and min(y for y, _ in outline(["FR"])) > 40
+
+
+def test_a_portrait_is_never_of_a_namesake():
+    office = {"title": "Alexander Stubb", "extract": "Alexander Stubb is the president of Finland."}
+    assert fits(office, {"P39": []}, "Alexander Stubb", "Missile over Finland")
+    assert not fits(office, {"P39": []}, "Alexander Stubb", "Fire in Cuba") and not fits(office, {}, "Alexander Stubb", "Finland") and not fits(office, {"P39": [], "P570": []}, "Alexander Stubb", "Finland")

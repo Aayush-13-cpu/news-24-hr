@@ -17,9 +17,11 @@ import requests
 
 from .common import ROOT, http
 
-HOURS, SECONDS, FPS = 48, 10, 30
+HOURS, SECONDS, FPS = 48, 12, 30
 MAX_BYTES = 80_000_000
 HOSTS = re.compile(r"(^|\.)(twimg\.com|telesco\.pe|telegram-cdn\.org|cdn-telegram\.org|bsky\.app)$")
+# State broadcasters, and accounts that passed AI pictures off as news.
+BLOCKED = {"hispantv.bsky.social", "www.cgtn.com", "cgtn.com", "rt.com", "theparagonsocial.bsky.social", "pop-celeb-news.bsky.social"}
 SITES = {"x": "X", "telegram": "Telegram", "bluesky": "Bluesky"}
 BROWSER = {"User-Agent": "Mozilla/5.0 (compatible; news-short-bot/1.0)"}
 
@@ -76,7 +78,7 @@ def search(queries: list[str]) -> list[dict]:
     out = {}
     for q in queries:
         try:
-            r = http.get("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts", params={"q": q, "limit": 60, "sort": "top", "since": since}, timeout=45)
+            r = http.get("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts", params={"q": q, "limit": 100, "sort": "top", "since": since}, timeout=45)
             r.raise_for_status()
             found = r.json()["posts"]
         except (requests.RequestException, KeyError, ValueError) as e:
@@ -84,7 +86,7 @@ def search(queries: list[str]) -> list[dict]:
             continue
         for p in found:
             post, sure = bluesky_post(p), (p["author"].get("verification") or {}).get("verifiedStatus") == "valid"
-            if any(m["kind"] == "video" or sure for m in post["media"]):
+            if p["author"]["handle"] not in BLOCKED and any(m["kind"] == "video" or sure for m in post["media"]):
                 out[post["url"]] = post | {"text": re.sub(r"\s+", " ", post["text"]).strip(), "name": "@" + p["author"]["handle"].removesuffix(".bsky.social"), "site": "bluesky", "countries": [], "sure": sure}
     return sorted(out.values(), key=lambda p: (not p["sure"], p["media"][0]["kind"] != "video"))
 
@@ -175,7 +177,7 @@ def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
             raw.unlink(missing_ok=True)
         if count:
             day = datetime.fromisoformat(p["time"]).strftime("%d %b").upper()
-            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p["title"], "credit": f"{p['name'].split('.')[0]} / {SITES[p['site']]} · {day}".upper(),
+            out.append({"src": f"/work/clips/{place.name}", "frames": count, "title": p.get("title", ""), "credit": f"{p['name'].split('.')[0]} / {SITES[p['site']]} · {day}".upper(),
                         "full_credit": f"{p['name']} on {SITES[p['site']]}, {day}", "page": p["url"]})
     return out
 

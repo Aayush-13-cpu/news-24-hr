@@ -1,6 +1,6 @@
 """Story file -> work/: voice, timings, map crops, flags, photos and plan.json, which is all the renderer reads.
 
-python -m pipeline.build stories/x.json [--theme reference]
+python -m pipeline.build stories/x.json
 """
 import argparse
 import json
@@ -16,6 +16,7 @@ from . import audio
 from .clips import clips
 from .common import CACHE, CHANNEL, WORK, capital, countries, fetch, locate, plain
 from .media import photos
+from .people import portrait
 
 EARTH = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x21600x10800.jpg"
 PAUSE, STORY_PAUSE = 0.34, 0.9
@@ -109,7 +110,7 @@ def crop(box: list[float], dest: Path, limit: int = 3840) -> None:
     out.save(dest, quality=93)
 
 
-def build(script: dict, theme: str) -> dict:
+def build(script: dict) -> dict:
     (WORK / "flags").mkdir(parents=True, exist_ok=True)
     fetch(EARTH, CACHE / "earth.jpg")
     voice, sounds, captions, credits = [], [], [], []
@@ -135,7 +136,7 @@ def build(script: dict, theme: str) -> dict:
         if n:
             sounds += [(begin - 0.85, "whoosh"), (begin + 0.2, "thump")]
         footage = clips(s.get("clips", []), WORK / "clips", n)
-        pictures = footage + photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"], max(0, 2 - len(footage)))
+        pictures = footage + photos([*s.get("photos", []), *(b["focus"] for b in s["beats"] if not locate(b["focus"], isos)["country"]), capital(isos[0])], isos, WORK / "photos", n, script["used"], 0 if sum(c["frames"] for c in footage) >= 240 else 1 if footage else 2)
         credits += [f"{p['title']}: {p['full_credit']} {p['page']}" for p in pictures]
         for i, b in enumerate(s["beats"]):
             red = [*b.get("red", []), *(w for iso in isos for w in [countries()[iso]["name"]])]
@@ -145,7 +146,10 @@ def build(script: dict, theme: str) -> dict:
         if not pictures:  # never a card with only words
             pictures = [{"title": countries()[isos[0]]["name"], "credit": "", "src": f"/work/flags/{isos[0]}.png"}]
         played: dict[str, int] = {}
-        told = two = False
+        told = " ".join([s["headline"], *(b["text"] for b in s["beats"]), *(countries()[iso]["name"] for iso in isos)])
+        faces, faces_shown = {p: f for p in s.get("people", [])[:2] if (f := portrait(p, told, WORK / "people"))}, []
+        credits += [f["credit"] for f in faces.values()]
+        two = False
         end, shown, out = beats[-1]["end"] + 0.05, {}, []
         for i, b in enumerate(beats):
             start, stop = b["start"], beats[i + 1]["start"] if i + 1 < len(beats) else end
@@ -184,28 +188,28 @@ def build(script: dict, theme: str) -> dict:
                 if p["type"] == "strike":
                     sounds.append((item["at"] + 0.75, "boom"))
                 props.append(item)
-            cards, free = [], [start + (0.02 if i else 0.3), stop - 0.05]
-            if st := b.get("stat"):
-                at = max(start + 0.2, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.3) - 0.15)
-                until = stop - 0.05 if stop - at < 3.6 else at + 2.5
-                cards.append({"kind": "stat", "pre": "", "post": ""} | st | {"start": at, "end": until})
-                sounds.append((at, "count"))
-                free = [until, stop - 0.05] if stop - until > 1.3 else [free[0], at] if at - free[0] > 1.3 else None
+            cards = []
             if b.get("claims"):
                 cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
-            if free:
-                pic = pictures[i % len(pictures)]
-                if free[1] > stop - 0.1 and i + 1 < len(beats) and not (beats[i + 1].get("stat") or beats[i + 1].get("claims")):
-                    free[1] = stop + 0.5  # stays until the next picture covers it
-                card = {"kind": "news", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": free[0], "end": free[1]}
-                if pic.get("frames"):  # a clip that comes back goes on where it stopped
-                    card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
-                    played[pic["src"]] = card["first"] + round((free[1] - free[0]) * 30)
-                if not told and len(s["headline"]) <= 95 and not b.get("claims"):
-                    told = True
-                    card |= {"headline": s["headline"], "source": s["source"], "date": script["date"]}
-                cards.append(card)
-                sounds.append((free[0], "pop"))
+            pic, more = pictures[i % len(pictures)], i + 1 < len(beats)
+            card = {"kind": "news", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": start + (0.02 if i else 0.3), "end": stop + 0.5 if more else stop - 0.05,  # stays until the next picture covers it
+                    "headline": s.get("strap") or s["headline"], "source": s["source"], "lead": i == 0}
+            if pic.get("frames"):  # a clip that comes back goes on where it stopped
+                card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
+                played[pic["src"]] = card["first"] + round((stop - card["start"]) * 30)
+            if st := b.get("stat"):
+                at = max(start + 0.4, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.4) - 0.15)
+                card["stat"] = {"pre": "", "post": ""} | st | {"at": at, "until": stop}
+                sounds.append((at, "count"))
+            for face in list(faces):  # pops up when the name is said, once in the story
+                name = next((w for w in reversed(plain(face).split()) if len(w) > 2 and any(plain(re.sub(r"['’]s\b", "", x["w"])).split()[-1:] == [w] for x in b["words"])), None)
+                if name:
+                    at = min(stop - 1, max(start + 0.35, next(x["t"] for x in b["words"] if plain(re.sub(r"['’]s\b", "", x["w"])).split()[-1:] == [name]) - 0.05))
+                    cards.append({"kind": "face", "start": at, "end": stop - 0.05 if stop - at > 2 or i + 1 == len(beats) else beats[i + 1]["end"], "side": len(faces_shown) % 2} | faces.pop(face))
+                    faces_shown.append(face)
+                    sounds.append((at, "pop"))
+            cards.append(card)
+            sounds.append((card["start"], "pop"))
             out.append({"start": start, "end": stop, "cam": cam, "labels": labels, "props": props, "cards": cards})
         for iso in isos:
             shown.setdefault(iso, None)
@@ -227,7 +231,7 @@ def build(script: dict, theme: str) -> dict:
     if not earth.exists():
         crop([-180, -90, 180, 90], earth, 8192)
     audio.mix(voice, sounds, seconds, WORK / "audio.wav")
-    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["themes"][theme], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories,
+    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["theme"], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories,
             "parts": {c["iso"]: parts(c["iso"]) for x in stories for c in x["countries"]}}
     (WORK / "plan.json").write_text(json.dumps(plan))
     sources = [f"- {s['headline']} ({s['source']}) {s['url']}" for s in script["stories"]]
@@ -239,11 +243,10 @@ def build(script: dict, theme: str) -> dict:
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("script", type=Path)
-    args.add_argument("--theme", default=CHANNEL["theme"], choices=CHANNEL["themes"])
     a = args.parse_args()
     data = json.loads(a.script.read_text())
     data.setdefault("date", date.today().strftime("%d %b %Y").upper())
     data["used"] = set()
     Image.MAX_IMAGE_PIXELS = None
-    plan = build(data, a.theme)
+    plan = build(data)
     print(f"{plan['duration']} s, {len(plan['stories'])} stories")

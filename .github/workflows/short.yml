@@ -8,11 +8,6 @@ on:
       story:
         description: "A file in stories/ to render, such as test.json. Empty: scrape and write today's news"
         default: ""
-      theme:
-        description: Look of the video
-        type: choice
-        options: [channel, reference]
-        default: channel
 
 permissions:
   contents: read
@@ -40,8 +35,9 @@ jobs:
             .cache/earth.jpg
             .cache/*.geojson
             .cache/voice
+            .cache/cutout
             .cache/llm
-          key: assets-${{ hashFiles('pipeline/common.py', 'pipeline/audio.py', 'pipeline/write.py') }}
+          key: assets-${{ hashFiles('pipeline/common.py', 'pipeline/audio.py', 'pipeline/people.py', 'pipeline/write.py') }}
           restore-keys: assets-
       - run: .venv/bin/python -m pytest -q
       - name: Scrape and write today's news
@@ -52,9 +48,8 @@ jobs:
       - name: Voice, map and photos
         env:
           STORY: ${{ inputs.story || 'today.json' }}
-          THEME: ${{ inputs.theme || 'channel' }}
         run: |
-          .venv/bin/python -m pipeline.build "stories/$(basename "$STORY")" --theme "$THEME"
+          .venv/bin/python -m pipeline.build "stories/$(basename "$STORY")"
           cp "stories/$(basename "$STORY")" work/story.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
