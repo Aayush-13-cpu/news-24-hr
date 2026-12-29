@@ -167,3 +167,9 @@ def test_a_portrait_is_never_of_a_namesake():
     office = {"title": "Alexander Stubb", "extract": "Alexander Stubb is the president of Finland."}
     assert fits(office, {"P39": []}, "Alexander Stubb", "Missile over Finland")
     assert not fits(office, {"P39": []}, "Alexander Stubb", "Fire in Cuba") and not fits(office, {}, "Alexander Stubb", "Finland") and not fits(office, {"P39": [], "P570": []}, "Alexander Stubb", "Finland")
+
+
+def test_captions_do_not_stop_on_a_small_word():
+    said = "They struck a site and a naval shipyard in Havana.".split()
+    lines = [[w["w"] for w in c["words"]] for c in chunks([{"w": w, "t": i * 0.3} for i, w in enumerate(said)], 3)]
+    assert sum(lines, []) == [*said[:-1], "Havana"] and not any(line[-1] in ("a", "and", "in") for line in lines)

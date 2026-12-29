@@ -1,4 +1,4 @@
-# News Savvy: automated world news short
+# News Savy: automated world news short
 
 Every day GitHub's runners read the world news, write a script, voice it, animate it on a 3D satellite globe and publish a vertical 1080×1920 video under **Releases**. Everything is open source and nothing runs on your computer.
 

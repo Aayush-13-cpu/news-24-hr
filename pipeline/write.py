@@ -102,11 +102,13 @@ WRITE = """Write one story of a fast 90-second world news video. A narrator spea
 {sources}
 
 Rules for the story:
-- 3 beats. Each beat is one spoken sentence of 9 to 17 words. 30 to 42 words in the whole story.
-- Together they tell one story. Beat 1 is the news: who did what and where, with the strongest fact first. Beat 2 is the detail that makes it real: the number of people, what was hit, how it happened. Beat 3 is why it matters: the reaction, the consequence or what happens next.
-- Each sentence leads to the next one and adds something new. Never repeat a fact.
-- Short, strong verbs in the active voice. The first words of beat 1 already name the country or the person.
-- Plain, neutral English. Present perfect for what just happened ("Turkey has closed..."). No hype, no opinion, no question.
+- 3 beats. Each beat is one spoken sentence of 8 to 16 words. 28 to 40 words in the whole story.
+- Beat 1 opens with the strongest confirmed change: who did what, and where. Its first words are the country, place or person.
+- Beat 2 is the one detail that makes it real: how many people, what was hit, how it happened. Keep words such as "at least" and "more than", and who says it.
+- Beat 3 is the payoff: the consequence, the reaction, what is still not known, or the next date or decision, if the sources have it.
+- Each sentence follows from the one before and adds something new. Never repeat a fact, and never say that something "matters", "raises questions" or "remains to be seen".
+- Short, strong verbs in the active voice. Plain, neutral English. Present perfect for what just happened ("Turkey has closed..."). No hype, no opinion, no question.
+- An example of the rhythm: "Romania has closed two border crossings after a flood. Police are sending drivers to a third one and ask them to delay trips. Engineers inspect the damaged bridges tomorrow before anyone decides on opening them again."
 - Use only facts from the sources. Claims need the person or group who makes them ("The army says..."). Copy names and numbers exactly, numbers as digits.
 - Write for the ear: no brackets, no abbreviations that have to be spelled out, no quotes longer than 4 words.
 
@@ -165,7 +167,7 @@ def problems(story: dict, source: str) -> list[str]:
     out = []
     said = " ".join(b["text"] for b in story["beats"])
     if not 22 <= len(said.split()) <= 52:
-        out.append(f"The story has {len(said.split())} words, it needs 30 to 42.")
+        out.append(f"The story has {len(said.split())} words, it needs 28 to 40.")
     for b in story["beats"]:
         out += invented(b["text"], source)
         if b["number"] and (not re.search(r"\d", b["number"]) or not numbers(b["number"]) <= numbers(b["text"])):

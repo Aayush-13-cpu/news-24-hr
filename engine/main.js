@@ -77,12 +77,12 @@ function drawFlags(isos, [w, s, e, n], size, line) {
       gi.lineWidth = line * 22; gi.lineJoin = 'round';
       trace(gi, polys, X, Y); gi.fill('evenodd'); gi.stroke();
       trace(g, polys, X, Y);
-      g.lineJoin = 'round'; g.strokeStyle = '#fff'; g.shadowColor = '#fff'; g.shadowBlur = line * 3; g.lineWidth = line * 0.9;
+      g.lineJoin = 'round'; g.strokeStyle = '#fff'; g.shadowColor = '#fff'; g.shadowBlur = line * 3; g.lineWidth = line * 0.6;
       g.stroke();
       g.shadowBlur = 0;
       g.save(); g.clip('evenodd');
       g.drawImage(flags[iso], X(box[0]), Y(box[3]), X(box[2]) - X(box[0]), Y(box[1]) - Y(box[3]));
-      g.shadowColor = '#fffc'; g.shadowBlur = line * 4; g.lineWidth = line * 0.8;
+      g.shadowColor = '#fff9'; g.shadowBlur = line * 3; g.lineWidth = line * 0.5;
       trace(g, polys, X, Y); g.stroke();
       g.restore();
     }
@@ -339,6 +339,7 @@ const cards = stories.flatMap((s) => s.beats.flatMap((b) => b.cards.map((c) => {
   if (p) for (let size = 38; size > 20; size--) { p.style.fontSize = `${size}px`; if (p.offsetHeight <= 60) break; } // two lines, so the card never covers the country
   return { ...c, e };
 })));
+const teaser = plan.teaser.map((c, i) => ({ ...c, e: el($('cards'), 'tile', `<img src="${esc(c.frames ? frame(c, 0) : c.src)}"><b>${esc(c.name)}</b>`), x: 540 + (i - (plan.teaser.length - 1) / 2) * 312 }));
 // The whole line stands from the start, so it is centred; each word lights up when it is said.
 const words = (parent, list, t, rest) => {
   parent.innerHTML = list.map((w) => { const k = step(t, w.t - 0.05, 0.14); return `<span class="${w.em && k > 0.5 ? 'em' : ''}" style="opacity:${rest + (1 - rest) * k}">${esc(w.w)}</span>`; }).join(' ');
@@ -360,6 +361,13 @@ async function overlay(t) {
     const left = Math.round(1440 * (1 - step(t, INTRO, plan.hook.end - INTRO)));
     $('clock').textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
   }
+  for (const c of teaser) { // the faces of the day, while the clock runs back
+    const k = step(t, c.at, 0.2) * hookOn, up = back(step(t, c.at, 0.45));
+    c.e.style.display = k > 0 ? '' : 'none';
+    if (k <= 0) continue;
+    c.e.style.opacity = k; c.e.style.left = c.x + 'px'; c.e.style.transform = `translate(-50%,${(1 - up) * 120}px) scale(${0.85 + 0.15 * up})`;
+    if (c.frames > 1) { const i = c.e.querySelector('img'), src = frame(c, t - c.at); if (i.getAttribute('src') !== src) { i.src = src; loading.push(i.decode()); } }
+  }
   $('shade').style.opacity = step(t, first.start - 0.4, 0.5) * (1 - step(t, plan.outro.start - 0.4, 0.4));
   const cap = plan.captions.find((c) => t >= c.start - 0.05 && t < c.end);
   if (cap) words($('cap'), cap.words, t, 0.38); else $('cap').innerHTML = '';
@@ -380,8 +388,8 @@ async function overlay(t) {
     else if (c.kind === 'news') c.e.querySelector('img').style.transform = `scale(${1.06 + 0.018 * age}) translate(${(c.pan ?? 1) * (age * 0.35 - 1)}%,0)`;
     if (c.kind === 'face') { const up = back(step(t, c.start, 0.5)); [...c.e.children].forEach((x, i) => (x.style.transform = `translateY(${(1 - (i ? inOut(step(t, c.start + 0.2, 0.3)) : up)) * 110}%)`)); }
     if (c.stat) {
-      const s = c.stat, v = s.value * out(step(t, s.at + 0.05, 0.8)), digits = { minimumFractionDigits: s.decimals ?? 0, maximumFractionDigits: s.decimals ?? 0 };
-      c.e.querySelector('strong').textContent = (s.prefix ?? '') + v.toLocaleString('en-US', digits) + (s.suffix ?? '');
+      const s = c.stat, digits = { minimumFractionDigits: s.decimals ?? 0, maximumFractionDigits: s.decimals ?? 0 };
+      c.e.querySelector('strong').textContent = (s.prefix ?? '') + s.value.toLocaleString('en-US', digits) + (s.suffix ?? '');
       c.e.querySelector('.stat').style.transform = `translateX(${(inOut(step(t, s.at, 0.45)) - 1) * 101}%)`;
     }
     if (c.lead) { const w = inOut(step(t, c.start + 0.25, 0.7)); c.e.querySelector('.strap p').style.clipPath = `inset(0 ${(1 - w) * 100}% 0 0)`; }
@@ -390,8 +398,8 @@ async function overlay(t) {
   [...$('prog').children].forEach((d, i) => (d.firstChild.style.width = step(t, stories[i].start, stories[i].end - stories[i].start) * 100 + '%'));
   const o = plan.outro.start, a = step(t, o - 0.7, 0.25), click = plan.outro.end + 0.1;
   $('follow').style.opacity = $('hand').style.opacity = a; const full = back(step(t, o - 0.1, 0.45)); $('full').style.opacity = step(t, o - 0.1, 0.25); $('full').style.transform = `translateY(${(1 - full) * 60}px)`;
-  const opening = 1 - step(t, INTRO - 0.4, 0.3), date = back(step(t, 0.75, 0.35)) * opening;
-  $('date').style.opacity = step(t, 0.75, 0.2) * opening; $('date').style.transform = `scale(${0.7 + 0.3 * date})`;
+  const opening = 1 - step(t, INTRO - 0.4, 0.3), date = back(step(t, 0.35, 0.35)) * opening;
+  $('date').style.opacity = step(t, 0.35, 0.2) * opening; $('date').style.transform = `scale(${0.7 + 0.3 * date})`;
   const done = t > click, press = 1 - 0.09 * Math.sin(Math.PI * step(t, click - 0.12, 0.24)), b = $('follow').firstElementChild;
   b.textContent = done ? '✓ FOLLOWING' : '+ FOLLOW'; b.style.background = done ? 'var(--blue)' : ''; b.style.color = done ? '#fff' : '';
   b.style.transform = `scale(${press * (0.8 + 0.2 * back(a))})`;
@@ -399,7 +407,7 @@ async function overlay(t) {
   const br = out(step(t, o + 0.35, 0.6)) + out(step(t, -0.1, 0.35)) * opening;
   $('brand').style.opacity = br; $('brand').style.transform = `translateY(${(1 - br) * 120}px)`;
   $('brand').lastElementChild.style.clipPath = `inset(-20px ${(1 - inOut(step(t, t > o ? o + 0.45 : 0.15, 0.4))) * 100}% -40px -20px)`;
-  $('tag').style.opacity = t > o ? 0 : step(t, 0.45, 0.3) * opening;
+  $('tag').style.opacity = t > o ? 0 : step(t, 0.3, 0.25) * opening;
   [...$('wipe').children].forEach((d, i) => { d.style.transform = `translateX(${lerp(0, 2100, inOut(step(t, -0.33 + (2 - i) * 0.1, 0.62)))}px) skewX(-14deg)`; });
   $('wipe').style.display = t < 1 ? '' : 'none';
   await Promise.all(loading);

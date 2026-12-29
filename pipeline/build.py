@@ -20,7 +20,9 @@ from .people import portrait
 
 EARTH = "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x21600x10800.jpg"
 PAUSE, STORY_PAUSE = 0.34, 0.9
-INTRO = 1.9
+INTRO = 1.3
+# A caption line never ends on one of these: "site and a" says nothing.
+WEAK = set("a an the and or but of in on at to for from by with as its his her their is are was were has have had that who than into over after".split())
 SOUNDS = {"explosion": "boom", "missile": "launch", "strike": "launch", "rocket": "launch", "drone": "launch", "jet": "whoosh", "ring": "ping", "quake": "boom"}
 
 
@@ -89,8 +91,11 @@ def chunks(words: list[dict], end: float) -> list[dict]:
         size = len(" ".join(x["w"] for x in line))
         after = len(words[i + 1]["w"]) if i + 1 < len(words) else 99
         if i + 1 == len(words) or re.search(r"[.,:;?!]$", w["w"]) or len(line) == 4 or size + 1 + after > 20:
-            out.append({"start": line[0]["t"], "words": line, "end": words[i + 1]["t"] - 0.05 if i + 1 < len(words) else end + 0.1})
-            line = []
+            rest = []
+            while i + 1 < len(words) and len(line) > 1 and not re.search(r"[.,:;?!]$", line[-1]["w"]) and line[-1]["w"].lower() in WEAK:
+                rest.insert(0, line.pop())
+            out.append({"start": line[0]["t"], "words": line, "end": (rest or words[i + 1:])[0]["t"] - 0.05 if i + 1 < len(words) else end + 0.1})
+            line = rest
     for c in out:
         c["words"] = [w | {"w": w["w"].rstrip(".,:;")} for w in c["words"]]
     return out
@@ -126,10 +131,10 @@ def build(script: dict) -> dict:
         return {"start": start, "end": clock, "words": words}
 
     hook = say(CHANNEL["hook"], ["24", "hours"])
-    sounds += [(0.0, "whoosh"), (0.5, "boom"), (INTRO - 0.55, "whoosh"), (hook["end"] - 0.1, "thump")]
+    sounds += [(0.0, "whoosh"), (0.25, "boom"), (INTRO - 0.55, "whoosh"), (hook["end"] - 0.1, "thump")]
     sounds += [(INTRO + 0.05 + 0.19 * i, "tick") for i in range(int((hook["end"] - INTRO) / 0.19))]
     clock += 0.95
-    stories = []
+    stories, teaser = [], []
     for n, s in enumerate(script["stories"]):
         isos = s["countries"][:3]
         begin, beats = clock, []
@@ -145,6 +150,9 @@ def build(script: dict) -> dict:
             clock += STORY_PAUSE if i == len(s["beats"]) - 1 else PAUSE
         if not pictures:  # never a card with only words
             pictures = [{"title": countries()[isos[0]]["name"], "credit": "", "src": f"/work/flags/{isos[0]}.png"}]
+        if len(teaser) < 3:
+            teaser.append({k: pictures[0].get(k, 0) for k in ("src", "frames")} | {"first": 0, "name": countries()[isos[0]]["name"], "at": round(INTRO + 0.25 + 0.5 * len(teaser), 2)})
+            sounds.append((teaser[-1]["at"], "pop"))
         played: dict[str, int] = {}
         told = " ".join([s["headline"], *(b["text"] for b in s["beats"]), *(countries()[iso]["name"] for iso in isos)])
         faces, faces_shown = {p: f for p in s.get("people", [])[:2] if (f := portrait(p, told, WORK / "people"))}, []
@@ -183,9 +191,10 @@ def build(script: dict) -> dict:
                     if angle((source["lat"], source["lon"]), item["pos"]) < 0.3:
                         continue
                     item |= {"from": [source["lat"], source["lon"]], "to": item["pos"]}
-                if sound := SOUNDS.get(p["type"]):
+                deaths = re.search(r"\b(dead|died|dies|deaths?|kill(s|ed|ing)?)\b", b["text"], re.I)  # no thunder under the dead
+                if (sound := SOUNDS.get(p["type"])) and not deaths:
                     sounds.append((item["at"], sound))
-                if p["type"] == "strike":
+                if p["type"] == "strike" and not deaths:
                     sounds.append((item["at"] + 0.75, "boom"))
                 props.append(item)
             cards = []
@@ -200,7 +209,7 @@ def build(script: dict) -> dict:
             if st := b.get("stat"):
                 at = max(start + 0.4, when(st.get("on") or f"{st['value']:,}", b["words"], start + 0.4) - 0.15)
                 card["stat"] = {"pre": "", "post": ""} | st | {"at": at, "until": stop}
-                sounds.append((at, "count"))
+                sounds.append((at, "thump"))
             for face in list(faces):  # pops up when the name is said, once in the story
                 name = next((w for w in reversed(plain(face).split()) if len(w) > 2 and any(plain(re.sub(r"['’]s\b", "", x["w"])).split()[-1:] == [w] for x in b["words"])), None)
                 if name:
@@ -231,11 +240,15 @@ def build(script: dict) -> dict:
     if not earth.exists():
         crop([-180, -90, 180, 90], earth, 8192)
     audio.mix(voice, sounds, seconds, WORK / "audio.wav")
-    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["theme"], "intro": INTRO, "date": script["date"], "hook": hook, "outro": outro, "captions": captions, "stories": stories,
+    plan = {"fps": 30, "duration": seconds, "theme": CHANNEL["theme"], "intro": INTRO, "date": script["date"], "hook": hook, "teaser": teaser, "outro": outro, "captions": captions, "stories": stories,
             "parts": {c["iso"]: parts(c["iso"]) for x in stories for c in x["countries"]}}
     (WORK / "plan.json").write_text(json.dumps(plan))
     sources = [f"- {s['headline']} ({s['source']}) {s['url']}" for s in script["stories"]]
-    (WORK / "description.md").write_text("\n".join([f"{CHANNEL['name']}, {script['date']}", "", "Sources:", *sources, "", "Pictures:", *(f"- {c}" for c in credits), "",
+    title = ""
+    for s in script["stories"]:  # as many headlines as fit in the 100 characters YouTube allows
+        more = ", ".join(filter(None, [title, s.get("strap") or s["headline"]]))
+        title = more if len(more) <= 74 else title
+    (WORK / "description.md").write_text("\n".join([f"**Title:** {title or 'World news'} | {CHANNEL['name']} #shorts", "", f"{CHANNEL['name']}, {script['date']}", "", "Sources:", *sources, "", "Pictures:", *(f"- {c}" for c in credits), "",
         "Map: NASA Blue Marble, Natural Earth. Voice: Kokoro (synthetic). Pictures are file photos unless the title says otherwise."]))
     return plan
 
