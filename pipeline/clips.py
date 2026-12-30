@@ -147,7 +147,7 @@ def flat(picture: Path) -> bool:
         return max(ImageStat.Stat(im.resize((81, 45)).crop((22, 0, 59, 45))).stddev) < 4
 
 
-def cut(source: Path, folder: Path, still: bool, trim: list[float] | None = None) -> int:
+def cut(source: Path, folder: Path, still: bool, trim: list[float] | None = None, best: float = 0.5) -> int:
     """The clip as numbered pictures, so every frame of the film is exact. Upright phone videos get a blurred backdrop."""
     folder.mkdir(parents=True, exist_ok=True)
     start = 0.0
@@ -165,7 +165,10 @@ def cut(source: Path, folder: Path, still: bool, trim: list[float] | None = None
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-filter_complex", wide if w > 1.25 * h else look, "-map", "[v]",
                     "-frames:v", "1" if still else str(most), "-q:v", "4", str(folder / "%04d.jpg")], check=True, timeout=180)
     count = len(list(folder.glob("*.jpg")))
-    return next((max(90, i - 12) for i in range(90, count) if flat(folder / f"{i + 1:04d}.jpg")), count)  # the swipe to it takes a moment
+    count = next((max(90, i - 12) for i in range(90, count) if flat(folder / f"{i + 1:04d}.jpg")), count)  # the swipe to it takes a moment
+    if count:  # one moment in full size, for the news posts
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start + (count - 1) * best / FPS:.2f}", "-i", str(source), "-frames:v", "1", "-vf", f"scale='min(1920,iw)':-2{gamma}", "-q:v", "2", str(folder / "still.jpg")], check=True, timeout=60)
+    return count
 
 
 def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
@@ -178,7 +181,7 @@ def clips(wanted: list[dict], folder: Path, story: int) -> list[dict]:
         raw = place / "source"
         try:
             fetch_media(m["url"], raw)
-            count = cut(raw, place, m["kind"] == "photo", p.get("trim"))
+            count = cut(raw, place, m["kind"] == "photo", p.get("trim"), p.get("best", 0.5))
         except (requests.RequestException, OSError, ValueError, subprocess.SubprocessError) as e:
             print(f"clip failed {p['url']}: {str(e)[:120]}")
             continue

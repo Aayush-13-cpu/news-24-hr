@@ -14,7 +14,7 @@ from PIL import Image
 
 from . import audio
 from .clips import clips
-from .common import CACHE, CHANNEL, WORK, capital, countries, fetch, locate, plain
+from .common import CACHE, CHANNEL, FLAG, WORK, capital, countries, fetch, locate, plain
 from .media import photos
 from .people import portrait
 
@@ -201,7 +201,7 @@ def build(script: dict) -> dict:
             if b.get("claims"):
                 cards.append({"kind": "claims", "sides": b["claims"], "start": start + 0.5, "end": stop - 0.05})
             pic, more = pictures[i % len(pictures)], i + 1 < len(beats)
-            card = {"kind": "news", "title": pic["title"], "credit": pic["credit"], "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": start + (0.02 if i else 0.3), "end": stop + 0.5 if more else stop - 0.05,  # stays until the next picture covers it
+            card = {"kind": "news", "title": pic["title"], "credit": pic["credit"], "by": f"{pic.get('full_credit', '')} {pic.get('page', '')}".strip(), "src": pic["src"], "pan": 1 - 2 * (i % 2), "start": start + (0.02 if i else 0.3), "end": stop + 0.5 if more else stop - 0.05,  # stays until the next picture covers it
                     "headline": s.get("strap") or s["headline"], "source": s["source"], "lead": i == 0}
             if pic.get("frames"):  # a clip that comes back goes on where it stopped
                 card |= {"frames": pic["frames"], "first": played.get(pic["src"], 0)}
@@ -234,7 +234,7 @@ def build(script: dict) -> dict:
     sounds += [(outro["start"] - 0.5, "whoosh"), (outro["end"] + 0.1, "pop")]
     seconds = round(clock + 1.3, 2)
     for iso in {c["iso"] for s in stories for c in s["countries"]}:
-        fetch(f"https://flagcdn.com/w1280/{iso.lower()}.png", WORK / "flags" / f"{iso}.png")
+        fetch(FLAG.format(iso.lower()), WORK / "flags" / f"{iso}.png")
     (WORK / "countries.json").write_text(json.dumps({iso: c["polys"] for iso, c in countries().items()}))
     earth = WORK / "earth.jpg"
     if not earth.exists():

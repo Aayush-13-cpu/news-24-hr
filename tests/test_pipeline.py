@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from pipeline import media, write
+from pipeline import media, posts, write
 from pipeline.audio import spoken
 from pipeline.build import chunks, frame, outline, seen, when
 from pipeline.audio import tidy
@@ -133,7 +133,7 @@ def test_busy_photo_search_falls_back_to_the_article(monkeypatch):
 def test_only_two_clips_that_look_right_are_used(monkeypatch):
     def post(i, text): return {"url": str(i), "text": text, "countries": [], "name": "a", "time": "2026-12-28T08:00", "media": [{"kind": "video"}]}
     looked, used = [], {"9"}
-    monkeypatch.setattr(write, "looks_right", lambda p, told: looked.append(p["url"]) or ("" if p["url"] == "0" else "Fire in Havana"))
+    monkeypatch.setattr(write, "looks_right", lambda p, told: looked.append(p["url"]) or (None if p["url"] == "0" else {"title": "Fire in Havana", "best": 1.0}))
     monkeypatch.setattr(write, "ask", lambda *a, **k: {"marks": [2, 1, 2, 2, 2]})
     monkeypatch.setattr(write, "search", lambda queries: [])
     story = {"headline": "Fire in Havana", "strap": "", "search": [], "countries": ["CU"], "beats": [{"text": "A fire burns in Havana port.", "focus": "Havana"}]}
@@ -203,3 +203,30 @@ def test_a_plain_logo_card_is_not_footage(tmp_path):
     Image.new("RGB", (972, 544), "green").save(tmp_path / "a.jpg")
     Image.linear_gradient("L").resize((972, 544)).save(tmp_path / "b.jpg")
     assert flat(tmp_path / "a.jpg") and not flat(tmp_path / "b.jpg")
+
+
+def test_every_day_has_five_to_ten_posts():
+    def day(n, stat):
+        beat = {"text": "Russia admits 41 mistakes.", "red": ["admits"]} | ({"stat": {"value": 1234.5, "decimals": 1, "prefix": "$", "suffix": " million"}} if stat else {})
+        story = {"headline": "Russia : a breach", "strap": "", "source": "BBC", "url": "https://bbc.com/x", "countries": ["FI", "RU"], "beats": [beat]}
+        cards = [{"kind": "news", "src": "/work/clips/0_0", "frames": 90, "credit": "@A / X · 28 DEC", "by": "@a on X"}, {"kind": "news", "src": "/work/photos/0_0.jpg", "credit": "FILE 2020 · B", "by": "B, CC BY 4.0"}]
+        return posts.posts({"stories": [{"beats": [{"cards": cards}]}] * n}, {"stories": [story] * n})
+    assert len(day(4, False)) == 5 and len(day(7, True)) == 10
+    cover, first, *_, number = day(4, True)
+    assert cover["pictures"] == ["/work/clips/0_0/still.jpg"] * 3 and number["number"] == "$1,234.5 million" and number["src"] == "/work/photos/0_0.jpg"
+    assert first["title"] == "Russia: a breach" and [p["name"] for p in first["places"]] == ["Russia", "Finland"]  # the country in the headline comes first
+    assert "https://bbc.com/x" in posts.caption(first) and "@a on X" in posts.caption(first) and "#NewsSavy" in posts.caption(first)
+
+
+def test_no_smiles_over_the_dead(monkeypatch):
+    seen = {"filmed": True, "related": True, "lettering": False, "talking": False, "wounded": False, "cheerful": True, "title": "People in Gaza", "best": 3}
+
+    def fake(wanted, folder, n):
+        (folder / "0_0").mkdir(parents=True)
+        for i in (1, 2, 3):
+            Image.new("RGB", (972, 544)).save(folder / "0_0" / f"{i:04d}.jpg")
+        return [{"frames": 3}]
+    monkeypatch.setattr(write, "clips", fake)
+    monkeypatch.setattr(write, "ask", lambda *a, **k: seen)
+    assert write.looks_right({"url": "u", "text": "t"}, "41 people were killed") is None
+    assert write.looks_right({"url": "u", "text": "t"}, "The bridge is open again") == {"title": "People in Gaza", "best": 1.0}

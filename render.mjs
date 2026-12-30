@@ -1,5 +1,6 @@
 // node render.mjs --gallery out.jpg     every map prop on one picture
 // node render.mjs out.mp4 [part parts]   renders one part of the film
+// node render.mjs --posts dir           the news posts of work/posts.json
 // node render.mjs --stills dir 1.0 2.5   saves single frames to look at
 import { spawn } from 'node:child_process';
 import { createReadStream, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -23,16 +24,20 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', `--use-angle=${process.env.ANGLE ?? 'swiftshader'}`, '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--hide-scrollbars', '--force-color-profile=srgb'],
 });
 let failed = null;
+const mode = process.argv[2];
 try {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1080, height: 1920 });
+  await page.setViewport({ width: 1080, height: mode === '--posts' ? 1350 : 1920 });
   page.on('pageerror', (e) => { failed = e; });
   page.on('console', (m) => m.type() === 'error' && console.error('page:', m.text()));
-  await page.goto(`http://127.0.0.1:${server.address().port}/engine/${process.argv[2] === '--gallery' ? 'gallery' : 'index'}.html`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/engine/${{ '--gallery': 'gallery', '--posts': 'post' }[mode] ?? 'index'}.html`);
   while (!(await page.evaluate(() => window.ready))) { if (failed) throw failed; await new Promise((r) => setTimeout(r, 200)); }
   const shot = async (t, extra = {}) => { await page.evaluate((t) => window.seek(t), t); if (failed) throw failed; return page.screenshot({ type: 'jpeg', quality: 96, optimizeForSpeed: true, ...extra }); };
-  if (process.argv[2] === '--gallery') await page.screenshot({ path: process.argv[3], fullPage: true, type: 'jpeg', quality: 92 });
-  else if (process.argv[2] === '--stills') {
+  if (mode === '--posts') {
+    mkdirSync(process.argv[3], { recursive: true });
+    for (const [i, name] of (await page.evaluate(() => window.names)).entries()) { await page.evaluate((i) => window.show(i), i); if (failed) throw failed; await page.screenshot({ path: join(process.argv[3], name), type: 'jpeg', quality: 95 }); }
+  } else if (mode === '--gallery') await page.screenshot({ path: process.argv[3], fullPage: true, type: 'jpeg', quality: 92 });
+  else if (mode === '--stills') {
     const [dir, ...times] = process.argv.slice(3);
     mkdirSync(dir, { recursive: true });
     for (const t of times) { const a = Date.now(); await shot(+t, { path: join(dir, `${(+t).toFixed(2).padStart(6, '0')}.jpg`) }); console.log(t, Date.now() - a, 'ms'); }

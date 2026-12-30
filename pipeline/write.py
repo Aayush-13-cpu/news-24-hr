@@ -290,8 +290,8 @@ def pick(story: dict, found: list[dict], used: set[str]) -> list[dict]:
     best = sorted((i for i, m in enumerate(marks) if m == 2), key=lambda i: near[i]["media"][0]["kind"] != "video")
     out = []
     for i in best[:4]:
-        if len(out) < 2 and (title := looks_right(near[i], told)):
-            out.append(near[i] | {"title": title})
+        if len(out) < 2 and (seen := looks_right(near[i], told)):
+            out.append(near[i] | seen)
     used |= {p["url"] for p in out}
     return out
 
@@ -302,29 +302,33 @@ seen: what is in the picture, in a few words.
 filmed: true if a camera recorded this real scene, also if it is dark, shaky or blurred or has a caption or logo. False for drawings, computer graphics, animations and screenshots.
 lettering: true if the picture is mostly a text card, an article or a chart. Signs, flags and banners held by people do not count.
 talking: true if it only shows a reporter, a presenter or a commentator talking. False for a leader or an official who speaks in public.
-wounded: true only if a dead or bleeding person is clearly visible.
+wounded: true if any of the three shows a dead or bleeding person, a body bag, or a body wrapped in a sheet.
+cheerful: true if people smile, laugh, sing, dance or celebrate.
+best: 1, 2 or 3, the moment that is the best news photo: the event itself or a whole face, clear and bright, without a title or caption over it.
 related: the post says "{text}". True if the scene could belong to this news: {story}
 title: 2 to 4 English words for the caption, what is seen and where, such as "Protest in Havana"."""
 
 
-def looks_right(post: dict, told: str) -> str:
-    """The caption for a post that shows the story, or "". The text of a post can promise anything, so the model has to see the pictures."""
+def looks_right(post: dict, told: str) -> dict | None:
+    """The caption and the best moment of a post that shows the story, or None. The text of a post can promise anything, so the model has to see the pictures."""
     strip = Image.new("RGB", (1344, 251))
     with tempfile.TemporaryDirectory() as folder:
         if not (got := clips([post], Path(folder), 0)):
-            return ""
+            return None
         for i in range(3):
             strip.paste(Image.open(Path(folder) / "0_0" / f"{1 + (got[0]['frames'] - 1) * i // 2:04d}.jpg").resize((448, 251)), (448 * i, 0))
     data = io.BytesIO()
     strip.save(data, "JPEG", quality=88)
     try:
-        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), **{k: {"type": "boolean"} for k in ("filmed", "lettering", "talking", "wounded", "related")}, title=text(32)), 190,
+        v = ask(LOOK.format(text=post["text"][:300], story=told), obj(seen=text(120), **{k: {"type": "boolean"} for k in ("filmed", "lettering", "talking", "wounded", "cheerful", "related")}, best={"type": "integer", "minimum": 1, "maximum": 3}, title=text(32)), 210,
                 image="data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode())
     except (requests.RequestException, json.JSONDecodeError, KeyError) as e:
         print("  not looked at, so not used:", post["url"], str(e)[:100])
-        return ""
+        return None
     print("  look:", post["url"], v)
-    return (v["title"].strip() or "Video") if v["filmed"] and v["related"] and not (v["lettering"] or v["talking"] or v["wounded"]) else ""
+    if not v["filmed"] or not v["related"] or v["lettering"] or v["talking"] or v["wounded"] or v["cheerful"] and re.search(DEAD, told, re.I):  # no smiles over the dead
+        return None
+    return {"title": v["title"].strip() or "Video", "best": (v["best"] - 1) / 2}
 
 
 def choose(groups: list[dict]) -> list[int]:

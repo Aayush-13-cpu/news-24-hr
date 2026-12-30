@@ -32,6 +32,7 @@ def fetch(url: str, dest: Path, sha256: str = "") -> Path:
     return dest
 
 
+FLAG = "https://flagcdn.com/w1280/{}.png"
 NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
 
 
